@@ -7,12 +7,14 @@ generated AXI4-Lite register interface modules (*_axion_reg).
 XDC files are only generated for CDC-enabled modules (CDC_EN). Axion-HDL
 always synchronizes CDC-enabled register signals and strobes through its
 own internally-generated synchronizer chain, so the exact internal
-crossing point (source register/port -> the first synchronizer stage) is
-known and can be false-pathed precisely:
+crossing point (the first synchronizer stage) is known and can be
+false-pathed precisely:
 
 - RO registers/fields: the module-side input port drives the first
   synchronizer stage in the axi_aclk domain ->
-  `set_false_path -from <port> -to <first stage>`.
+  `set_false_path -to <first stage>`. There is no `-from` side: the source
+  is integrator logic outside the module, and the module's own port pins
+  are neither preserved by synthesis nor valid timing startpoints.
 - RW/WO registers/fields: the AXI-domain storage register `<name>_reg`
   drives the first synchronizer stage in the module_clk domain ->
   `set_false_path -from <name>_reg -to <first stage>`.
@@ -30,14 +32,15 @@ exception is needed (or wanted) for them.
 
 VHDLGenerator and SystemVerilogGenerator both name the first synchronizer
 stage the same way: discrete signals `<name>_sync0`, `<name>_sync1`, ...
-(SystemVerilogGenerator previously declared these as an unpacked array
-`<name>_sync[N]`, which required XDCGenerator to special-case the SV
-backend's cell-name pattern - see PR #130 and the follow-up fix that
-switched SV to the same discrete-signal convention as VHDL. XDCGenerator
-no longer needs to know which backend it targets for cell-naming
-purposes; the `backend` constructor parameter is kept only to pick the
-output file suffix, so `--vhdl --systemverilog --xdc` runs still produce
-two distinct files instead of one overwriting the other.)
+The backends differ only for registers wider than 32 bits, which VHDL
+splits into 32-bit chunks (`<name>_reg<i>` -> `<name><i>_sync0`) while
+SystemVerilog keeps full-width vectors - see _register_signals(). The
+`backend` constructor parameter selects that naming and the output file
+suffix, so `--vhdl --systemverilog --xdc` runs produce two distinct files
+instead of one overwriting the other.
+
+Constraints name the flip-flops Vivado infers, not the HDL signals: signal
+`<sig>` becomes cell `<sig>_reg` (scalar) or `<sig>_reg[<bit>]` (vector).
 
 CDC-disabled modules have no internal synchronizer to scope a false path
 to - the register signals are single-clock-domain internally, and any
@@ -58,9 +61,15 @@ This matches every instance of the module anywhere in the design
 hierarchy, regardless of the instance names chosen by the integrator.
 Vivado keeps ORIG_REF_NAME intact even when synthesis renames or uniquifies
 the module, so the constraints survive hierarchy rebuilding.
+
+The flip-flops inside those instances are then selected through their
+PARENT property - see _generate_cell_lookup() for why `-of_objects` and
+Tcl loops cannot be used for this in an XDC file.
 """
 
 import os
+
+from axion_hdl.generator import VHDLGenerator
 
 
 class XDCGenerator:
@@ -73,11 +82,9 @@ class XDCGenerator:
         Args:
             output_dir: Directory where generated .xdc files are written
             backend: Which HDL backend the constraints are generated for -
-                     'vhdl' (default) or 'systemverilog'. Both backends
-                     declare the first CDC synchronizer stage under the
-                     same discrete signal name (`<name>_sync0`), so this
-                     no longer affects the constraint cell-name patterns.
-                     It only selects the output file suffix (see
+                     'vhdl' (default) or 'systemverilog'. Selects the
+                     signal names of registers wider than 32 bits (see
+                     _register_signals()) and the output file suffix (see
                      generate_xdc()), so generating XDC for both backends
                      in the same output directory produces two distinct
                      files instead of one overwriting the other.
@@ -153,31 +160,48 @@ class XDCGenerator:
             "# every instance of the module anywhere in the design hierarchy, no",
             "# matter which instance names the integrator chose.",
             "#",
-            "# Every exception below is scoped to a single CDC crossing hop: from the",
-            "# source-domain register/port to the first stage of Axion-HDL's own",
-            "# synchronizer chain. Nothing downstream of the synchronized output",
-            "# ports/strobes is touched, so normal same-clock-domain timing analysis",
-            "# still applies to all consuming logic.",
+            "# Every exception below is scoped to a single CDC crossing hop, ending at",
+            "# the first stage of Axion-HDL's own synchronizer chain. Nothing",
+            "# downstream of the synchronized output ports/strobes is touched, so",
+            "# normal same-clock-domain timing analysis still applies to all",
+            "# consuming logic.",
             "#",
             "# Usage:",
             "#   Add this file to the Vivado project as a normal constraint file",
             "#   (add_files / read_xdc). It must be processed together with (or",
             "#   after) the constraints that create the design clocks.",
             "#",
-            "# Note: if the module is not (yet) instantiated in the design, Vivado",
-            "# reports 'no valid object(s) found' critical warnings for these",
-            "# constraints. They are harmless and disappear once the module is",
-            "# instantiated.",
+            "# Note: if the module is not (yet) instantiated in the design, or the",
+            "# hierarchy was fully flattened by synthesis, Vivado reports critical",
+            "# warnings for these constraints because there is no instance to match.",
+            "# They disappear once the module is instantiated with its hierarchy kept.",
             "#" * 78,
             "",
         ]
 
     def _generate_cell_lookup(self, entity_name):
-        """Generate the instance-independent cell lookup."""
+        """
+        Generate the instance-independent cell lookup and the scope
+        expression every constraint below is restricted to.
+
+        `get_cells -of_objects` does not accept cells (Vivado 17-679), and
+        XDC files cannot loop over $axion_cells (foreach/if/string are
+        rejected with Designutils 20-1307). The leaf cells of every
+        instance are therefore selected through their PARENT property:
+        `join` turns the instance collection into
+
+            <inst_a> || PARENT == <inst_b> || PARENT == <inst_c>
+
+        which each constraint prefixes with `PARENT == ` inside its
+        `get_cells -hierarchical -filter` expression.
+        """
         return [
             "# Locate every instance of the register module (instance-name agnostic).",
             "# ORIG_REF_NAME keeps matching when synthesis renames/uniquifies the module.",
             f"set axion_cells [get_cells -hierarchical -filter {{REF_NAME == {entity_name} || ORIG_REF_NAME == {entity_name}}}]",
+            "",
+            "# Scope: only leaf cells whose parent is one of the instances above.",
+            "set axion_scope [join $axion_cells { || PARENT == }]",
             "",
         ]
 
@@ -187,17 +211,18 @@ class XDCGenerator:
         for reg in module_data.get('registers', []):
             if reg.get('is_packed'):
                 continue
+            storage, stage0 = self._register_signals(reg)
             if reg['access_mode'] == 'RO':
                 lines.extend(self._cdc_crossing_constraint(
-                    from_port=reg['signal_name'],
-                    sync_base=reg['signal_name'],
+                    name=reg['signal_name'],
+                    to_signals=stage0,
                     access_mode='RO',
                     description=reg.get('description', '')))
             else:
                 lines.extend(self._cdc_crossing_constraint(
-                    from_cell=f"{reg['signal_name']}_reg",
-                    from_cell_wide_ok=True,
-                    sync_base=reg['signal_name'],
+                    name=reg['signal_name'],
+                    from_signals=storage,
+                    to_signals=stage0,
                     access_mode=reg['access_mode'],
                     description=reg.get('description', '')))
         return lines
@@ -214,8 +239,8 @@ class XDCGenerator:
             for field in ro_fields:
                 sig_name = f"{packed_reg['reg_name']}_{field['name']}"
                 lines.extend(self._cdc_crossing_constraint(
-                    from_port=sig_name,
-                    sync_base=sig_name,
+                    name=sig_name,
+                    to_signals=[f"{sig_name}_sync0"],
                     access_mode='RO',
                     description=field.get('description', '')))
 
@@ -224,9 +249,11 @@ class XDCGenerator:
             # constraint per packed register, not per field.
             if writable_fields:
                 field_names = ', '.join(f['name'] for f in writable_fields)
+                storage = f"{packed_reg['reg_name']}_reg"
                 lines.extend(self._cdc_crossing_constraint(
-                    from_cell=f"{packed_reg['reg_name']}_reg",
-                    sync_base=f"{packed_reg['reg_name']}_reg",
+                    name=storage,
+                    from_signals=[storage],
+                    to_signals=[f"{storage}_sync0"],
                     access_mode='RW/WO',
                     description=f"packed storage for fields: {field_names}"))
         return lines
@@ -258,40 +285,60 @@ class XDCGenerator:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _sync_stage0_filter(self, sync_base):
+    def _register_signals(self, reg):
         """
-        Build the `NAME =~` filter alternatives that match the first CDC
-        synchronizer stage cell for `sync_base`.
+        Return (storage signals, first-sync-stage signals) of a standalone
+        register, as declared by the HDL generator for this backend.
 
-        Both VHDLGenerator and SystemVerilogGenerator declare discrete
-        signals `<sync_base>_sync0`, `<sync_base>_sync1`, ... (and
-        `<sync_base>0_sync0`, `<sync_base>1_sync0`, ... for chunks of
-        VHDL registers wider than 32 bits) - see generator.py and
-        systemverilog_generator.py.
+        VHDLGenerator splits registers wider than 32 bits into 32-bit
+        chunks: storage `<name>_reg0`, `<name>_reg1`, ... and first sync
+        stage `<name>0_sync0`, `<name>1_sync0`, ... (see generator.py).
+        SystemVerilogGenerator keeps one full-width vector for both, like
+        every register of 32 bits or less.
         """
-        return (f"{{NAME =~ */{sync_base}_sync0 || "
-                f"NAME =~ */{sync_base}[0-9]*_sync0}}")
+        name = reg['signal_name']
+        num_chunks = 1
+        if self.backend == 'vhdl':
+            num_chunks = VHDLGenerator._get_num_regs(reg.get('signal_type', ''))
+        if num_chunks > 1:
+            return ([f"{name}_reg{i}" for i in range(num_chunks)],
+                    [f"{name}{i}_sync0" for i in range(num_chunks)])
+        return [f"{name}_reg"], [f"{name}_sync0"]
 
-    def _cdc_crossing_constraint(self, sync_base, access_mode, description="",
-                                  from_port=None, from_cell=None,
-                                  from_cell_wide_ok=False):
+    def _cells_expr(self, signals):
         """
-        Build a false-path constraint scoped to one CDC crossing hop: from
-        the source-domain register/port to the D input of the first
-        synchronizer stage.
+        Build a `get_cells` expression matching the flip-flops Vivado
+        infers for the given HDL signals, inside the register module
+        instances only (see _generate_cell_lookup()).
 
-        Exactly one of from_port/from_cell must be given:
-        - from_port: a top-level port pin of the module (RO register/field
-          inputs). Matched via get_pins with vector-bit coverage.
-        - from_cell: an internal storage register (RW/WO). Matched via
-          get_cells. When from_cell_wide_ok is set, also matches the
-          `<from_cell>0`, `<from_cell>1`, ... chunks used for registers
-          wider than 32 bits.
+        Vivado names the flip-flop of signal `<sig>` `<sig>_reg` (scalar)
+        or `<sig>_reg[<bit>]` (vector) - both forms are matched exactly.
+        Square brackets are literal in a Vivado filter pattern (there are
+        no character classes); they are backslash-escaped here only because
+        the filter is a double-quoted Tcl string (needed to substitute
+        $axion_scope), where a bare `[...]` would be a command substitution.
+        """
+        alternatives = " || ".join(
+            f"NAME =~ */{sig}_reg || NAME =~ */{sig}_reg\\[*\\]" for sig in signals)
+        return (f'[get_cells -hierarchical -filter '
+                f'"(PARENT == $axion_scope) && ({alternatives})"]')
 
-        The `-to` side always targets the first synchronizer stage via
-        get_cells - the first synchronizer stage is always an internal
-        register, never a port. See _sync_stage0_filter() for the exact
-        cell-name pattern.
+    def _cdc_crossing_constraint(self, name, to_signals, access_mode,
+                                  description="", from_signals=None):
+        """
+        Build a false-path constraint scoped to one CDC crossing hop,
+        ending at the first synchronizer stage.
+
+        - to_signals: HDL signals of the first synchronizer stage. Always
+          internal registers, matched via get_cells.
+        - from_signals: HDL signals of the source-domain register (RW/WO
+          storage). Omitted for RO registers/fields, whose source is the
+          integrator's own logic outside the register module: there is no
+          name to match, and the module's port pins are not usable either
+          (synthesis renames or removes hierarchical pins, and a
+          hierarchical pin is not a valid timing startpoint). Every path
+          ending at the first synchronizer stage is the crossing by
+          construction, so `-to` alone scopes the exception to that hop.
         """
         if access_mode == 'RO':
             comment_dir = 'module -> AXI, axi_aclk-domain sync stage 0'
@@ -299,23 +346,10 @@ class XDCGenerator:
             comment_dir = 'AXI -> module, module_clk-domain sync stage 0'
 
         desc = f" - {description}" if description else ""
-        lines = [f"# {sync_base} ({access_mode}, {comment_dir}){desc}"]
+        lines = [f"# {name} ({access_mode}, {comment_dir}){desc}"]
 
-        if from_port is not None:
-            from_expr = (f"[get_pins -of_objects $axion_cells -filter "
-                         f"{{NAME =~ */{from_port} || NAME =~ */{from_port}[*]}}]")
-        else:
-            if from_cell_wide_ok:
-                from_filter = (f"{{NAME =~ */{from_cell} || "
-                               f"NAME =~ */{from_cell}[0-9]*}}")
-            else:
-                from_filter = f"{{NAME =~ */{from_cell}}}"
-            from_expr = f"[get_cells -of_objects $axion_cells -filter {from_filter}]"
-
-        to_filter = self._sync_stage0_filter(sync_base)
-        to_expr = f"[get_cells -of_objects $axion_cells -filter {to_filter}]"
-
-        lines.append(f"set_false_path -from {from_expr} -to {to_expr}")
+        from_arg = f"-from {self._cells_expr(from_signals)} " if from_signals else ""
+        lines.append(f"set_false_path {from_arg}-to {self._cells_expr(to_signals)}")
         lines.append("")
         return lines
 
@@ -323,16 +357,13 @@ class XDCGenerator:
         """
         Build a false-path constraint for a strobe's toggle-synchronizer
         crossing: from `<name>_<direction>_toggle` (source domain) to the
-        first stage of its synchronizer chain (destination domain). See
-        _sync_stage0_filter() for the exact cell-name pattern.
+        first stage of its synchronizer chain (destination domain).
         """
         base = f"{name}_{direction}_toggle"
         kind = 'read strobe' if direction == 'rd' else 'write strobe'
-        to_filter = self._sync_stage0_filter(base)
         return [
             f"# {name} {kind} toggle CDC (axi_aclk -> module_clk)",
-            f"set_false_path -from [get_cells -of_objects $axion_cells -filter "
-            f"{{NAME =~ */{base}}}] -to [get_cells -of_objects $axion_cells "
-            f"-filter {to_filter}]",
+            f"set_false_path -from {self._cells_expr([base])} "
+            f"-to {self._cells_expr([f'{base}_sync0'])}",
             "",
         ]

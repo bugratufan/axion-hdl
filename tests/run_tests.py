@@ -12,7 +12,7 @@ Covers requirements:
 - GEN-001 to GEN-032
 - SUB-007, SUB-008
 - CDC-001 to CDC-019
-- XDC-001 to XDC-013
+- XDC-001 to XDC-023
 - ADDR-001 to ADDR-008
 - ERR-001 to ERR-006
 - CLI-001 to CLI-010

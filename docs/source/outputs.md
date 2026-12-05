@@ -246,21 +246,29 @@ names chosen by the integrator:
 ```tcl
 set axion_cells [get_cells -hierarchical -filter {REF_NAME == spi_master_axion_reg || ORIG_REF_NAME == spi_master_axion_reg}]
 
-# status_reg (RO, module -> AXI, axi_aclk-domain sync0)
-set_false_path -from [get_pins -of_objects $axion_cells -filter {NAME =~ */status_reg || NAME =~ */status_reg[*]}] -to [get_cells -of_objects $axion_cells -filter {NAME =~ */status_reg_sync0 || NAME =~ */status_reg[0-9]*_sync0}]
+# Scope: only leaf cells whose parent is one of the instances above.
+set axion_scope [join $axion_cells { || PARENT == }]
 
-# control_reg (RW, AXI -> module, module_clk-domain sync0)
-set_false_path -from [get_cells -of_objects $axion_cells -filter {NAME =~ */control_reg_reg || NAME =~ */control_reg_reg[0-9]*}] -to [get_cells -of_objects $axion_cells -filter {NAME =~ */control_reg_sync0 || NAME =~ */control_reg[0-9]*_sync0}]
+# status_reg (RO, module -> AXI, axi_aclk-domain sync stage 0)
+set_false_path -to [get_cells -hierarchical -filter "(PARENT == $axion_scope) && (NAME =~ */status_reg_sync0_reg || NAME =~ */status_reg_sync0_reg\[*\])"]
+
+# control_reg (RW, AXI -> module, module_clk-domain sync stage 0)
+set_false_path -from [get_cells -hierarchical -filter "(PARENT == $axion_scope) && (NAME =~ */control_reg_reg_reg || NAME =~ */control_reg_reg_reg\[*\])"] -to [get_cells -hierarchical -filter "(PARENT == $axion_scope) && (NAME =~ */control_reg_sync0_reg || NAME =~ */control_reg_sync0_reg\[*\])"]
 ```
+
+`axion_scope` restricts every query to the flip-flops directly inside the
+register module instances, so identically named registers elsewhere in the
+design are never matched. Each pattern names the flip-flop Vivado infers
+for an HDL signal: `<signal>_reg` for a scalar and `<signal>_reg[<bit>]`
+for a vector.
 
 `ORIG_REF_NAME` keeps the match working even when Vivado synthesis renames or
 uniquifies the module during hierarchy rebuilding.
 
 ### Constraint Scope
 
-Every exception is scoped to exactly one CDC crossing hop: from the
-source-domain register/port to the **first** stage of Axion-HDL's own
-synchronizer chain (`<name>_sync0`). Later stages (`sync0 -> sync1 -> ...`)
+Every exception is scoped to exactly one CDC crossing hop, ending at the
+**first** stage of Axion-HDL's own synchronizer chain (`<name>_sync0`). Later stages (`sync0 -> sync1 -> ...`)
 are same-clock-domain register-to-register transfers that standard timing
 analysis already checks correctly, so they are never referenced - and
 neither is the module-side output port itself. This means:
@@ -273,12 +281,16 @@ neither is the module-side output port itself. This means:
 
 | Register Type | Crossing Constrained | Endpoints |
 |---------------|----------------------|-----------|
-| RO | module port -> `sync0` (axi_aclk domain) | `get_pins` -> `get_cells` |
+| RO | anything -> `sync0` (axi_aclk domain) | `-to` `get_cells` only |
 | RW / WO | `<name>_reg` -> `sync0` (module_clk domain) | `get_cells` -> `get_cells` |
-| Packed RO field | `<reg>_<field>` port -> `sync0` | `get_pins` -> `get_cells` |
+| Packed RO field | anything -> `<reg>_<field>_sync0` | `-to` `get_cells` only |
 | Packed RW/WO fields | `<reg>_reg` -> `sync0` (one constraint per register, not per field) | `get_cells` -> `get_cells` |
 | `*_rd_strobe` / `*_wr_strobe` | `<name>_rd/wr_toggle` -> `<name>_rd/wr_toggle_sync0` | `get_cells` -> `get_cells` |
 | AXI bus pins (`axi_*`) | never constrained | — |
+
+RO registers and fields have no `-from` side: their source is your own
+logic outside the register module, and every path ending at the first
+synchronizer stage is the crossing by construction.
 
 Read/write strobes get their own crossing constraint because, with CDC
 enabled, they are synchronized through a dedicated toggle synchronizer
@@ -293,6 +305,12 @@ constrained.
 Add the file to the Vivado project like any other constraint file
 (`add_files` / `read_xdc`), ordered together with (or after) the constraints
 that create the design clocks.
+
+The module hierarchy must survive synthesis for the instance lookup to find
+anything. With `-flatten_hierarchy full` the register module instances no
+longer exist, Vivado reports a critical warning for every constraint
+(`syntax error while parsing filter expression: '(PARENT == ) ...'`, because
+the instance list is empty) and none of them is applied.
 
 ---
 

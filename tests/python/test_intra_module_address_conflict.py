@@ -19,6 +19,18 @@ def run_checks(modules):
     checker = RuleChecker()
     return checker.run_all_checks(modules)
 
+def conflict_errors(axion):
+    """
+    Collect address-conflict errors from both stages that can report them.
+
+    YAML/JSON/TOML sources are rejected by the input parser itself (the
+    module is dropped and the error lands in `axion.parse_errors`); sources
+    that still reach analysis are reported by the RuleChecker.
+    """
+    errors = list(axion.parse_errors)
+    errors.extend(run_checks(axion.analyzed_modules)['errors'])
+    return errors
+
 def test_yaml_duplicate_address(env):
     """YAML: Detect two registers at same address."""
     tmp_dir, output_dir = env
@@ -40,9 +52,9 @@ registers:
     axion.add_source(tmp_dir)
     axion.analyze()
     
-    results = run_checks(axion.analyzed_modules)
-    assert len(results['errors']) > 0
-    error_msgs = [e['msg'] for e in results['errors']]
+    errors = conflict_errors(axion)
+    assert len(errors) > 0
+    error_msgs = [e['msg'] for e in errors]
     assert any('0x1004' in msg or 'control' in msg or 'status' in msg for msg in error_msgs)
 
 def test_json_duplicate_address(env):
@@ -63,9 +75,9 @@ def test_json_duplicate_address(env):
     axion.add_source(tmp_dir)
     axion.analyze()
     
-    results = run_checks(axion.analyzed_modules)
-    assert len(results['errors']) > 0
-    assert any('tx' in e['msg'] or 'rx' in e['msg'] for e in results['errors'])
+    errors = conflict_errors(axion)
+    assert len(errors) > 0
+    assert any('tx' in e['msg'] or 'rx' in e['msg'] for e in errors)
 
 def test_vhdl_duplicate_address(env):
     """VHDL: Detect two registers at same address."""
@@ -116,9 +128,9 @@ registers:
     axion.add_source(tmp_dir)
     axion.analyze()
     
-    results = run_checks(axion.analyzed_modules)
-    assert len(results['errors']) > 0
-    assert any('overlap' in e['msg'].lower() or 'conflict' in e['msg'].lower() for e in results['errors'])
+    errors = conflict_errors(axion)
+    assert len(errors) > 0
+    assert any('overlap' in e['msg'].lower() or 'conflict' in e['msg'].lower() for e in errors)
 
 def test_no_conflict_valid_addresses(env):
     """Should not report errors for valid non-overlapping addresses."""
