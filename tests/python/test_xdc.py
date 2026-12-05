@@ -221,10 +221,10 @@ class TestXDCRequirements(unittest.TestCase):
                                      f"Hard-coded hierarchy path in: {line}")
 
     # =========================================================================
-    # XDC-003: RO Crossing Constraint (module port -> sync0)
+    # XDC-003: RO Crossing Constraint (anything -> sync0)
     # =========================================================================
     def test_xdc_003_ro_crossing_constraint(self):
-        """XDC-003: RO register false-paths its port to the first sync stage only"""
+        """XDC-003: RO register false-paths every path ending at its first sync stage only"""
         content = self._generate_xdc(CDC_VHDL, "xdc_cdc_test")
         lines = [l for l in self._active_lines(content)
                  if l.startswith("set_false_path")]
@@ -233,13 +233,13 @@ class TestXDCRequirements(unittest.TestCase):
         self.assertEqual(len(status_lines), 1,
             "Exactly one crossing constraint expected for status_reg")
         line = status_lines[0]
-        self.assertIn("-from [get_pins", line,
-            "RO source must be the module-side port (get_pins)")
-        self.assertIn("*/status_reg ", line)
-        self.assertIn("*/status_reg[*]", line, "Vector bit pins must be covered")
+        self.assertNotIn("-from", line,
+            "RO source is integrator logic outside the module - no -from side")
+        self.assertNotIn("get_pins", line,
+            "Module port pins do not survive synthesis and are not valid startpoints")
         self.assertIn("-to [get_cells", line,
             "RO destination must be an internal cell (get_cells)")
-        self.assertIn("*/status_reg_sync0", line,
+        self.assertIn("*/status_reg_sync0_reg ", line,
             "Destination must be the FIRST synchronizer stage only")
         self.assertNotIn("status_reg_sync1", line,
             "Only stage 0 (the actual crossing) should be constrained")
@@ -277,8 +277,9 @@ class TestXDCRequirements(unittest.TestCase):
         # RO field: control's status_stat_busy port -> sync0
         ro_matches = [l for l in lines if "status_stat_busy" in l]
         self.assertEqual(len(ro_matches), 1)
-        self.assertIn("-from [get_pins", ro_matches[0])
-        self.assertIn("*/status_stat_busy_sync0", ro_matches[0])
+        self.assertNotIn("-from", ro_matches[0])
+        self.assertIn("-to [get_cells", ro_matches[0])
+        self.assertIn("*/status_stat_busy_sync0_reg ", ro_matches[0])
 
         # RW/WO storage: one constraint for the whole packed register, not per field
         rw_matches = [l for l in lines if "control_reg" in l and "toggle" not in l]
@@ -300,35 +301,39 @@ class TestXDCRequirements(unittest.TestCase):
         rd_toggle = [l for l in lines if "status_reg_rd_toggle" in l]
         self.assertEqual(len(rd_toggle), 1)
         self.assertIn("-from [get_cells", rd_toggle[0])
-        self.assertIn("*/status_reg_rd_toggle}", rd_toggle[0])
+        self.assertIn("*/status_reg_rd_toggle_reg ", rd_toggle[0])
         self.assertIn("*/status_reg_rd_toggle_sync0", rd_toggle[0])
 
         wr_toggle = [l for l in lines if "config_reg_wr_toggle" in l]
         self.assertEqual(len(wr_toggle), 1)
-        self.assertIn("*/config_reg_wr_toggle}", wr_toggle[0])
+        self.assertIn("*/config_reg_wr_toggle_reg ", wr_toggle[0])
         self.assertIn("*/config_reg_wr_toggle_sync0", wr_toggle[0])
 
         # The final regenerated pulse port itself must NEVER be constrained -
         # it is a fully-resolved, single-domain module_clk signal.
         for line in lines:
-            self.assertNotIn("*/status_reg_rd_strobe}", line,
+            self.assertNotIn("_rd_strobe", line,
                 "The regenerated strobe port itself must not be false-pathed")
-            self.assertNotIn("*/status_reg_rd_strobe ", line)
-            self.assertNotIn("*/config_reg_wr_strobe}", line)
-            self.assertNotIn("*/config_reg_wr_strobe ", line)
+            self.assertNotIn("_wr_strobe", line)
 
     # =========================================================================
-    # XDC-007: Vector Pin Coverage
+    # XDC-007: Vector Cell Coverage
     # =========================================================================
-    def test_xdc_007_vector_pin_coverage(self):
-        """XDC-007: port-side pin filters match scalar name and vector bit pins"""
+    def test_xdc_007_vector_cell_coverage(self):
+        """XDC-007: cell filters match the scalar flip-flop and the vector bit flip-flops"""
         content = self._generate_xdc(CDC_VHDL, "xdc_cdc_test")
-        active = self._active_lines(content)
+        lines = [l for l in self._active_lines(content)
+                 if l.startswith("set_false_path")]
 
-        status_lines = [l for l in active if "status_reg " in l or "status_reg[" in l]
-        self.assertEqual(len(status_lines), 1)
-        self.assertIn("NAME =~ */status_reg ", status_lines[0])
-        self.assertIn("NAME =~ */status_reg[*]", status_lines[0])
+        # Vivado infers `<sig>_reg` for a scalar and `<sig>_reg[<bit>]` for a
+        # vector; both forms must be listed for every matched signal.
+        for sig in ("status_reg_sync0", "config_reg_reg", "config_reg_sync0",
+                    "enable_bit_reg", "enable_bit_sync0",
+                    "status_reg_rd_toggle", "status_reg_rd_toggle_sync0"):
+            matches = [l for l in lines if f"NAME =~ */{sig}_reg " in l]
+            self.assertEqual(len(matches), 1, f"scalar cell pattern missing for {sig}")
+            self.assertIn(f"NAME =~ */{sig}_reg\\[*\\]", matches[0],
+                          f"vector bit cell pattern missing for {sig}")
 
     # =========================================================================
     # XDC-008: AXI Port Exclusion
@@ -385,10 +390,10 @@ class TestXDCRequirements(unittest.TestCase):
         active = self._active_lines(content)
         self.assertIn("REF_NAME == xdc_yaml_test_axion_reg", content)
         self.assertTrue(any(l.startswith("set_false_path")
-                            and "get_pins" in l and "*/yaml_status" in l
+                            and "-from" not in l and "*/yaml_status_sync0_reg " in l
                             for l in active))
         self.assertTrue(any(l.startswith("set_false_path")
-                            and "get_cells" in l and "*/yaml_config_reg" in l
+                            and "-from [get_cells" in l and "*/yaml_config_reg_reg " in l
                             for l in active))
 
     # =========================================================================
@@ -456,11 +461,10 @@ class TestXDCRequirements(unittest.TestCase):
         self.assertEqual(len(status_lines), 1,
             "Exactly one crossing constraint expected for status_reg")
         line = status_lines[0]
-        self.assertIn("-from [get_pins", line)
-        self.assertIn("*/status_reg ", line)
-        self.assertIn("*/status_reg[*]", line)
+        self.assertNotIn("-from", line)
+        self.assertNotIn("get_pins", line)
         self.assertIn("-to [get_cells", line)
-        self.assertIn("*/status_reg_sync0", line,
+        self.assertIn("*/status_reg_sync0_reg ", line,
             "SV destination must be the discrete-signal cell name sync0")
         self.assertNotIn("status_reg_sync[0]", line,
             "SV output must never use the old array-index naming")
@@ -496,19 +500,19 @@ class TestXDCRequirements(unittest.TestCase):
         rd_toggle = [l for l in lines if "status_reg_rd_toggle" in l]
         self.assertEqual(len(rd_toggle), 1)
         self.assertIn("-from [get_cells", rd_toggle[0])
-        self.assertIn("*/status_reg_rd_toggle}", rd_toggle[0])
+        self.assertIn("*/status_reg_rd_toggle_reg ", rd_toggle[0])
         self.assertIn("*/status_reg_rd_toggle_sync0", rd_toggle[0])
         self.assertNotIn("status_reg_rd_toggle_sync[0]", rd_toggle[0])
 
         wr_toggle = [l for l in lines if "config_reg_wr_toggle" in l]
         self.assertEqual(len(wr_toggle), 1)
-        self.assertIn("*/config_reg_wr_toggle}", wr_toggle[0])
+        self.assertIn("*/config_reg_wr_toggle_reg ", wr_toggle[0])
         self.assertIn("*/config_reg_wr_toggle_sync0", wr_toggle[0])
         self.assertNotIn("config_reg_wr_toggle_sync[0]", wr_toggle[0])
 
         for line in lines:
-            self.assertNotIn("*/status_reg_rd_strobe}", line)
-            self.assertNotIn("*/config_reg_wr_strobe}", line)
+            self.assertNotIn("_rd_strobe", line)
+            self.assertNotIn("_wr_strobe", line)
 
     # NOTE: there is no SV counterpart to test_xdc_005_packed_field_constraints
     # here. Unlike the VHDL parser, axion_hdl/systemverilog_parser.py does not
@@ -606,6 +610,123 @@ endmodule
         self.assertNotIn("_sync[0]", vhdl_content)
         self.assertIn("_sync0", sv_content)
         self.assertNotIn("_sync[0]", sv_content)
+
+    # =========================================================================
+    # XDC-021: Vivado-Valid Object Queries (issue #133)
+    # =========================================================================
+    def test_xdc_021_vivado_valid_object_queries(self):
+        """XDC-021: no `-of_objects <cells>` query, no unsupported Tcl; cells are scoped through PARENT"""
+        for source, name, ext, backend in (
+                (CDC_VHDL, "xdc_cdc_test", "vhd", "vhdl"),
+                (PACKED_VHDL, "xdc_packed_test", "vhd", "vhdl"),
+                (CDC_SV, "xdc_cdc_sv_test", "sv", "systemverilog")):
+            self.output_dir = os.path.join(self.temp_dir, f"out_{name}")
+            content = self._generate_xdc(source, name, extension=ext, backend=backend)
+            active = self._active_lines(content)
+
+            # `get_cells -of_objects <cells>` is rejected by Vivado (17-679).
+            self.assertNotIn("-of_objects", content)
+
+            # XDC accepts only a small Tcl subset (Designutils 20-1307).
+            for line in active:
+                self.assertIn(line.split()[0], ("set", "set_false_path"),
+                              f"Unsupported command in XDC: {line}")
+            for word in ("foreach", "lmap", "string ", "regsub", "lindex"):
+                self.assertNotIn(word, "\n".join(active))
+
+            # The scope expression is built once and used by every query.
+            self.assertIn("set axion_scope [join $axion_cells { || PARENT == }]", active)
+            constraints = [l for l in active if l.startswith("set_false_path")]
+            self.assertTrue(constraints)
+            for line in constraints:
+                self.assertEqual(line.count("get_cells -hierarchical -filter"),
+                                 line.count("(PARENT == $axion_scope) && ("),
+                                 f"Unscoped cell query in: {line}")
+
+    # =========================================================================
+    # XDC-022: Inferred Flip-Flop Cell Names
+    # =========================================================================
+    def test_xdc_022_inferred_cell_names(self):
+        """XDC-022: every NAME pattern targets the `_reg` flip-flop Vivado infers, with literal brackets only"""
+        import re
+        for source, name, ext, backend in (
+                (CDC_VHDL, "xdc_cdc_test", "vhd", "vhdl"),
+                (PACKED_VHDL, "xdc_packed_test", "vhd", "vhdl"),
+                (CDC_SV, "xdc_cdc_sv_test", "sv", "systemverilog")):
+            self.output_dir = os.path.join(self.temp_dir, f"out_{name}")
+            content = self._generate_xdc(source, name, extension=ext, backend=backend)
+            patterns = re.findall(r'NAME =~ (\S+?)[ )]', content)
+            self.assertTrue(patterns)
+            for pattern in patterns:
+                self.assertRegex(pattern, r'^\*/\w+_reg(\\\[\*\\\])?$',
+                                 f"Pattern does not name an inferred flip-flop: {pattern}")
+            # Vivado filter patterns have no character classes: `[0-9]` would
+            # be matched literally and never hit a cell.
+            self.assertNotIn("[0-9]", content)
+            # Inside a double-quoted Tcl string a bare `[` starts a command
+            # substitution, so every bracket in a filter must be escaped.
+            for line in self._active_lines(content):
+                if line.startswith("set_false_path"):
+                    for quoted in re.findall(r'"([^"]*)"', line):
+                        self.assertNotRegex(quoted, r'(?<!\\)[\[\]]',
+                                            f"Unescaped bracket in filter: {quoted}")
+
+    # =========================================================================
+    # XDC-023: Wide Register Chunk Names
+    # =========================================================================
+    def test_xdc_023_wide_register_chunks(self):
+        """XDC-023: registers wider than 32 bits use the backend's real storage/sync signal names"""
+        wide_vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+-- @axion_def BASE_ADDR=0x0000 CDC_EN
+entity xdc_wide_test is
+end entity;
+architecture rtl of xdc_wide_test is
+    signal big_cfg  : std_logic_vector(63 downto 0); -- @axion RW ADDR=0x00
+    signal big_stat : std_logic_vector(71 downto 0); -- @axion RO ADDR=0x10
+begin
+end architecture;
+'''
+        wide_sv = '''
+// @axion_def BASE_ADDR=0x0000 CDC_EN
+module xdc_wide_sv_test (
+    input logic clk
+);
+    logic [63:0] big_cfg;  // @axion RW ADDR=0x00
+    logic [71:0] big_stat; // @axion RO ADDR=0x10
+endmodule
+'''
+        # VHDL: 32-bit chunks <name>_reg<i> -> <name><i>_sync0
+        content = self._generate_xdc(wide_vhdl, "xdc_wide_test")
+        lines = [l for l in self._active_lines(content) if l.startswith("set_false_path")]
+        cfg = [l for l in lines if "big_cfg" in l]
+        self.assertEqual(len(cfg), 1)
+        src, dst = cfg[0].split(" -to ")
+        for i in range(2):
+            self.assertIn(f"*/big_cfg_reg{i}_reg ", src)
+            self.assertIn(f"*/big_cfg{i}_sync0_reg ", dst)
+        self.assertNotIn("*/big_cfg_reg_reg", cfg[0])
+        stat = [l for l in lines if "big_stat" in l]
+        self.assertEqual(len(stat), 1)
+        for i in range(3):
+            self.assertIn(f"*/big_stat{i}_sync0_reg ", stat[0])
+        self.assertNotIn("*/big_stat3_sync0", stat[0])
+
+        # SystemVerilog: one full-width vector for storage and for sync stage 0
+        self.output_dir = os.path.join(self.temp_dir, "out_wide_sv")
+        content = self._generate_xdc(wide_sv, "xdc_wide_sv_test",
+                                     extension="sv", backend="systemverilog")
+        lines = [l for l in self._active_lines(content) if l.startswith("set_false_path")]
+        cfg = [l for l in lines if "big_cfg" in l]
+        self.assertEqual(len(cfg), 1)
+        self.assertIn("*/big_cfg_reg_reg ", cfg[0])
+        self.assertIn("*/big_cfg_sync0_reg ", cfg[0])
+        self.assertNotIn("big_cfg_reg0", cfg[0])
+        stat = [l for l in lines if "big_stat" in l]
+        self.assertEqual(len(stat), 1)
+        self.assertIn("*/big_stat_sync0_reg ", stat[0])
+        self.assertNotIn("big_stat0_sync0", stat[0])
 
 
 if __name__ == '__main__':
