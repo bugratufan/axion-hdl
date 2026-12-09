@@ -46,7 +46,7 @@ from .bit_field_manager import BitFieldManager, BitOverlapError, BitField
 from .register_model import RegisterSpaceModel, RegisterModel, FieldModel, ReadOnlyError, AddressError
 
 # Package metadata
-__version__ = "1.7.2"
+__version__ = "2.0.0"
 __author__ = "Bugra Tufan"
 __email__ = "bugratufan97@gmail.com"
 __license__ = "MIT"
