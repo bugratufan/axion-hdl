@@ -2,7 +2,7 @@
 
 Welcome to the **Axion-HDL** documentation!
 
-Axion-HDL is a powerful Python-based automation tool that generates AXI4-Lite register interfaces for VHDL and SystemVerilog modules.
+Axion-HDL is a Python-based automation tool that generates register interfaces for VHDL and SystemVerilog modules. The register map is defined once; the bus is chosen per module: AXI4-Lite (default), APB3, APB4, AHB-Lite, Avalon-MM, Wishbone B4 (classic or pipelined) or OBI. See [Bus Interfaces](bus-interfaces).
 
 ## Quick Links
 
@@ -14,6 +14,7 @@ getting-started
 data-formats
 examples
 outputs
+bus-interfaces
 ```
 
 ```{toctree}

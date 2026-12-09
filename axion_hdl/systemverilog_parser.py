@@ -9,6 +9,7 @@ import os
 import re
 import fnmatch
 from typing import Dict, List, Optional, Tuple, Any, Set
+from . import bus_interfaces
 
 # Import from axion_hdl (unified package)
 from .address_manager import AddressManager, AddressConflictError
@@ -145,6 +146,8 @@ class SystemVerilogParser:
             'base_address': module_config.get('base_address', 0),
             'cdc_enabled': module_config.get('cdc_enabled', False),
             'cdc_stages': module_config.get('cdc_stages', 2),
+            'bus': module_config.get('bus', bus_interfaces.DEFAULT_BUS),
+            'parsing_errors': list(module_config.get('errors', [])),
             'registers': registers,
             'packed_registers': module_config.get('packed_registers', [])
         }
@@ -194,6 +197,13 @@ class SystemVerilogParser:
 
                 if 'cdc_stages' in attrs:
                     config['cdc_stages'] = attrs['cdc_stages']
+
+                # Bus protocol of the generated register interface (BUS=<type>)
+                if 'bus' in attrs:
+                    try:
+                        config['bus'] = bus_interfaces.normalize_bus(attrs['bus'])
+                    except bus_interfaces.BusConfigError as exc:
+                        config.setdefault('errors', []).append({'msg': str(exc)})
 
                 # Check for packed register definitions (AnnotationParser normalizes to lowercase)
                 if 'pack' in attrs or 'PACK' in attrs:
@@ -324,7 +334,7 @@ class SystemVerilogParser:
                 'read_strobe': read_strobe,
                 'write_strobe': write_strobe,
                 'description': description,
-                'default_value': attrs.get('default_value'),
+                'default_value': attrs.get('default_value', 0),
                 'address': f"0x{address_int:08X}",
                 'address_int': address_int,
                 'relative_address_int': address_int - module_config['base_address'],

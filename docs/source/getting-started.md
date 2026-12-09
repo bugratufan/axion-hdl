@@ -115,6 +115,8 @@ The `output/` directory will contain:
 | `led_blinker_regs.yaml` | YAML register map |
 | `led_blinker_regs.json` | JSON register map |
 
+With `BUS=APB4` (or any other bus, see [Bus Interfaces](bus-interfaces)) in the `@axion_def` line the same files are generated with that bus port instead.
+
 ### Step 4: Integrate
 
 Instantiate the generated module in your top-level VHDL:

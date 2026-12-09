@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from typing import Dict, List
+from axion_hdl import bus_interfaces
 
 # Import from axion_hdl (unified package)
 from axion_hdl.code_formatter import CodeFormatter
@@ -53,6 +54,7 @@ class DocGenerator:
             "",
             f"**Source File:** `{os.path.basename(module['file'])}`  ",
             f"**Base Address:** {base_addr_str}  ",
+            f"**Bus Interface:** {bus_interfaces.bus_display_name(module.get('bus'))}  ",
             f"**CDC:** {'Enabled' if module['cdc_enabled'] else 'Disabled'}",
         ]
         
@@ -2049,10 +2051,14 @@ class XMLGenerator:
         ]
         
         # Add CDC configuration as vendor extension for round-trip
-        if cdc_en:
+        bus = bus_interfaces.normalize_bus(module.get('bus'))
+        if cdc_en or bus != bus_interfaces.DEFAULT_BUS:
+            attrs = f'cdc_en="true" cdc_stage="{cdc_stage}"' if cdc_en else 'cdc_en="false"'
+            if bus != bus_interfaces.DEFAULT_BUS:
+                attrs += f' bus="{bus}"'
             lines.extend([
                 '    <spirit:vendorExtensions>',
-                f'        <axion:config cdc_en="true" cdc_stage="{cdc_stage}" xmlns:axion="http://axion-hdl.org/extensions"/>',
+                f'        <axion:config {attrs} xmlns:axion="http://axion-hdl.org/extensions"/>',
                 '    </spirit:vendorExtensions>',
             ])
         
@@ -2199,6 +2205,9 @@ class YAMLGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
         
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])
@@ -2280,6 +2289,9 @@ class JSONGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
         
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])
@@ -2365,6 +2377,9 @@ class TOMLGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
 
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])

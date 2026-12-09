@@ -99,7 +99,13 @@ end entity;
 | `WO` | `signal_name` | `out` | `_wr_strobe : out` |
 | `RW` | `signal_name` | `out` | `_rd_strobe`, `_wr_strobe : out` |
 
+### Other Bus Protocols (APB3 / APB4 / AHB-Lite)
+
+The entity above shows the default AXI4-Lite interface. With any other bus (`apb3`, `apb4`, `ahblite`, `avalonmm`, `wishbone`, `wishbonepipelined`, `obi`, or `--bus` on the command line) the AXI ports are replaced by the ports of the selected bus (`apb_*`, `ahb_*`, `avs_*`, `wb_*`, `obi_*`), the bus clock and reset are named accordingly, and an `ADDR_DECODE_WIDTH` generic is added. Register, strobe and `module_clk` ports are the same for every bus. See [Bus Interfaces](bus-interfaces) for port lists, timing and address decoding.
+
 ### Typed AXI Ports (axion_common_pkg)
+
+Typed record ports are available for the AXI4-Lite bus only.
 
 By default, AXI4-Lite signals are exposed as individual flat ports. When the `use_axion_types` option is enabled, the 19 flat AXI signals are replaced by two typed record ports from [axion-common](https://github.com/bugratufan/axion-common):
 

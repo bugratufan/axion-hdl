@@ -70,3 +70,4 @@ tests/cocotb/*.vcd
 
 # Manual verification
 manuel-verif/
+.aider*
