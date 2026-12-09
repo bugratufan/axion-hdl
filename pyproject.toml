@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "axion-hdl"
-version = "1.7.2"
+version = "2.0.0"
 description = "Automated register interface generator for VHDL and SystemVerilog: AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI"
 readme = "README.md"
 license = {text = "MIT"}

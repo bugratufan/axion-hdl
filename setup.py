@@ -8,7 +8,7 @@ with open(os.path.join(this_directory, 'README.md'), encoding='utf-8') as f:
 
 setup(
     name='axion-hdl',
-    version='1.7.2',
+    version='2.0.0',
     author='Bugra Tufan',
     author_email='bugratufan97@gmail.com',
     description='Automated register interface generator for VHDL and SystemVerilog: AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI',
