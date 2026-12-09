@@ -9,6 +9,7 @@ import os
 import re
 import fnmatch
 from typing import Dict, List, Optional, Tuple, Any, Set
+from . import bus_interfaces
 
 # Import from axion_hdl (unified package)
 from .address_manager import AddressManager, AddressConflictError # Import specific error
@@ -30,6 +31,7 @@ class VHDLParser:
         # Exclusion patterns (files, directories, or glob patterns)
         self.exclude_patterns: Set[str] = set()
         self.errors = []  # Track parsing errors
+        self._axion_def_bus = bus_interfaces.DEFAULT_BUS
     
     def parse_file(self, filepath: str) -> Optional[Dict]:
         """
@@ -274,6 +276,7 @@ class VHDLParser:
             'cdc_enabled': cdc_enabled,
             'cdc_stages': cdc_stages,
             'base_address': base_address,
+            'bus': self._axion_def_bus,
             'registers': all_registers,
 
             'packed_registers': packed_registers,  # Keep for backward compatibility
@@ -289,6 +292,7 @@ class VHDLParser:
         
         attrs = {}
         found_any = False
+        self._axion_def_bus = bus_interfaces.DEFAULT_BUS
         
         for match in matches:
             found_any = True
@@ -303,6 +307,13 @@ class VHDLParser:
         cdc_enabled = attrs.get('cdc_enabled', False)
         cdc_stages = attrs.get('cdc_stages', 2)
         base_address = attrs.get('base_address', 0x00)
+
+        # Bus protocol of the generated register interface (BUS=<type>)
+        if 'bus' in attrs:
+            try:
+                self._axion_def_bus = bus_interfaces.normalize_bus(attrs['bus'])
+            except bus_interfaces.BusConfigError as exc:
+                self.errors.append({'msg': str(exc)})
         
         # Ensure base_address is an integer
         if isinstance(base_address, str):

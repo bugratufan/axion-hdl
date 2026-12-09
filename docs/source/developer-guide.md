@@ -112,6 +112,37 @@ Requires GHDL. Runs simulation tests in `tests/vhdl/` to verify:
 - Register read/write behavior
 - CDC synchronization
 
+### Bus Frontend Tests (APB3 / APB4 / AHB-Lite / Avalon-MM / Wishbone / OBI)
+
+`make test` runs these automatically. To run one combination by hand:
+
+```bash
+cd tests/cocotb
+make -f Makefile.bus generate BUS=apb4                 # generate the DUT for a bus
+make -f Makefile.bus BUS=apb4 HDL=vhdl                 # GHDL
+make -f Makefile.bus BUS=ahblite HDL=sv                # Verilator
+make -f Makefile.bus BUS=apb4 DUT=subregister_test MODULE=test_bus_nocdc
+make -f Makefile.bus BUS=apb4 ADDR_DECODE_WIDTH=8 TESTCASE=test_bus_addr_decode_width
+```
+
+- `tests/cocotb/bus_drivers.py` holds one driver per bus with a common
+  `read()` / `write()` API plus a passive protocol monitor per bus.
+- `tests/cocotb/test_bus.py` (CDC module) and `test_bus_nocdc.py` (packed and
+  wide registers, non-zero base address) contain bus-agnostic tests that run on
+  every bus, and `test_apb_*` / `test_ahb_*` protocol tests.
+- `tests/python/test_bus_interfaces.py` covers configuration parsing, port
+  lists and the other generated outputs.
+
+#### Adding a Bus
+
+All bus-specific HDL lives in `axion_hdl/bus_interfaces.py`. The register core
+in `generator.py` / `systemverilog_generator.py` is shared; a frontend only has
+to drive the small internal contract documented at the top of the VHDL and
+SystemVerilog sections of that file. To add a bus: register its name and
+clock/reset names in `SUPPORTED_BUSES` / `BUS_INFO`, add the port list,
+declarations and protocol logic for both backends, add a cocotb driver and
+monitor, and add requirements and tests.
+
 ### GUI Tests (Playwright)
 
 ```bash

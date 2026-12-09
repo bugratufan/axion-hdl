@@ -17,6 +17,7 @@ import sys
 from typing import Dict, List, Optional
 
 # Import from axion_hdl (unified package)
+from axion_hdl import bus_interfaces
 from axion_hdl.code_formatter import CodeFormatter
 
 
@@ -352,6 +353,7 @@ class VHDLGenerator:
 
     def _generate_vhdl_code(self, module_data: Dict) -> str:
         """Generate complete VHDL code for register module."""
+        bus = bus_interfaces.check_module_bus(module_data)
         lines = []
         
         # Header
@@ -362,8 +364,13 @@ class VHDLGenerator:
         
         # Architecture
         lines.extend(self._generate_architecture(module_data))
-        
-        return '\n'.join(lines)
+
+        code = '\n'.join(lines)
+        if bus != 'axi4lite':
+            # The shared register core is written with the AXI clock/reset
+            # names; rename them for the selected bus.
+            code = bus_interfaces.retarget_core_text(code, bus, '--')
+        return code
     
     def _has_enum_fields(self, module_data: Dict) -> bool:
         """Return True if any register or packed field has enum_values defined."""
@@ -378,9 +385,13 @@ class VHDLGenerator:
 
     def _generate_header(self, module_data: Dict) -> List[str]:
         """Generate file header using common formatter."""
+        bus = bus_interfaces.get_bus(module_data)
         header = self.formatter.format_vhdl_header(
             filename=f"{module_data['name']}_axion_reg.vhd",
-            description="AXI Register Interface Module",
+            description=(
+                "AXI Register Interface Module" if bus == 'axi4lite'
+                else f"{bus_interfaces.bus_display_name(bus)} Register Interface Module"
+            ),
             additional_info=[
                 f"Module: {module_data['name']}",
                 f"Source: {os.path.basename(module_data['file'])}",
@@ -467,6 +478,12 @@ class VHDLGenerator:
                 lines.append("        axi_rready  : in  std_logic;")
             else:
                 lines.append("        axi_rready  : in  std_logic")
+
+        bus = bus_interfaces.get_bus(module_data)
+        if bus != 'axi4lite':
+            # Non-AXI buses: the bus frontend supplies generics and bus ports
+            lines = bus_interfaces.vhdl_entity_head(
+                module_data['name'], base_addr, bus, bool(has_more))
         
         # Add module clock if CDC enabled
         if module_data['cdc_enabled']:
@@ -599,13 +616,33 @@ class VHDLGenerator:
     def _generate_architecture(self, module_data: Dict) -> List[str]:
         """Generate architecture body with full AXI4-Lite protocol compliance."""
         use_axion_types = module_data.get('use_axion_types', False)
+        bus = bus_interfaces.get_bus(module_data)
+        if bus == 'axi4lite':
+            # Bus-specific hooks into the bus-neutral register core
+            frontend_decl = [
+                "    -- AXI4-Lite Compliant State Machine",
+                "    -- Supports independent address and data channels per AXI-LITE-005",
+                "    type axi_state_type is (IDLE, WR_WAIT_ADDR, WR_WAIT_DATA, WR_DO_WRITE, WR_RESP, RD_ADDR, RD_DATA);",
+                "    signal axi_state : axi_state_type;",
+            ]
+            wr_dec_addr = "axi_awaddr"       # address decoded for write validity
+            rd_dec_addr = "axi_araddr"       # address decoded for read validity
+            wr_strobe_cond = "axi_state = WR_DO_WRITE"
+            wr_strobe_addr = "wr_addr_reg"   # address the write strobe belongs to
+            rd_strobe_cond = "axi_state = RD_DATA and axi_rready = '1'"
+            rdata_assign = "    axi_rdata <= rd_data_reg;"
+        else:
+            frontend_decl = bus_interfaces.vhdl_declarations(bus)
+            wr_dec_addr = "bus_addr"
+            rd_dec_addr = "bus_addr"
+            wr_strobe_cond = "bus_wr_pulse = '1'"
+            wr_strobe_addr = "bus_wr_pulse_addr"
+            rd_strobe_cond = "bus_rd_pulse = '1'"
+            rdata_assign = bus_interfaces.vhdl_rdata_assignment(bus)
         lines = [
             f"architecture rtl of {module_data['name']}_axion_reg is",
             "    ",
-            "    -- AXI4-Lite Compliant State Machine",
-            "    -- Supports independent address and data channels per AXI-LITE-005",
-            "    type axi_state_type is (IDLE, WR_WAIT_ADDR, WR_WAIT_DATA, WR_DO_WRITE, WR_RESP, RD_ADDR, RD_DATA);",
-            "    signal axi_state : axi_state_type;",
+        ] + frontend_decl + [
             "    ",
             "    -- Internal signals for write transaction",
             "    signal wr_addr_reg : std_logic_vector(31 downto 0);",
@@ -832,7 +869,7 @@ class VHDLGenerator:
             lines.append("    ")
 
             
-        lines.extend([
+        axi_fsm_lines = [
             "    ",
             "    ---------------------------------------------------------------------------",
             "    -- AXI4-Lite Interface State Machine",
@@ -983,7 +1020,11 @@ class VHDLGenerator:
             "        end if;",
             "    end process;",
             "    ",
-        ])
+        ]
+        if bus == 'axi4lite':
+            lines.extend(axi_fsm_lines)
+        else:
+            lines.extend(bus_interfaces.vhdl_frontend_logic(bus))
         
         # Generate CDC synchronizer process if CDC is enabled
         if module_data['cdc_enabled']:
@@ -993,7 +1034,7 @@ class VHDLGenerator:
         # Generate write address valid detection (combinational, uses axi_awaddr)
         lines.extend([
             "    -- Write Address Valid Detection (combinational)",
-            "    process(axi_awaddr)",
+            f"    process({wr_dec_addr})",
             "    begin",
             "        wr_addr_valid_n <= '1';  -- Default: invalid",
         ])
@@ -1005,7 +1046,7 @@ class VHDLGenerator:
                 num_regs = self._get_num_regs(reg['signal_type'])
                 if num_regs == 1:
                     offset = reg.get("relative_address_int", reg["address_int"] - module_data.get('base_address', 0))
-                    lines.append(f"        if unsigned(axi_awaddr) = unsigned(BASE_ADDR) + {offset} then")
+                    lines.append(f"        if unsigned({wr_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                     lines.append("            wr_addr_valid_n <= '0';  -- Valid write address")
                     lines.append("        end if;")
                 else:
@@ -1013,7 +1054,7 @@ class VHDLGenerator:
                     base_relative = reg.get("relative_address_int", reg["address_int"] - module_data.get('base_address', 0))
                     for i in range(num_regs):
                         offset = base_relative + (i * 4)
-                        lines.append(f"        if unsigned(axi_awaddr) = unsigned(BASE_ADDR) + {offset} then")
+                        lines.append(f"        if unsigned({wr_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                         lines.append(f"            wr_addr_valid_n <= '0';  -- Valid write address ({reg['signal_name']} reg{i})")
                         lines.append("        end if;")
         
@@ -1021,7 +1062,7 @@ class VHDLGenerator:
         for packed_reg in module_data.get('packed_registers', []):
             if packed_reg['access_mode'] in ['WO', 'RW']:
                 offset = packed_reg.get("relative_address_int", packed_reg["address_int"] - module_data.get('base_address', 0))
-                lines.append(f"        if unsigned(axi_awaddr) = unsigned(BASE_ADDR) + {offset} then")
+                lines.append(f"        if unsigned({wr_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                 lines.append(f"            wr_addr_valid_n <= '0';  -- Valid write address ({packed_reg['reg_name']} packed)")
                 lines.append("        end if;")
         
@@ -1033,7 +1074,7 @@ class VHDLGenerator:
         # Generate read address valid detection (combinational, uses axi_araddr)
         lines.extend([
             "    -- Read Address Valid Detection (combinational)",
-            "    process(axi_araddr)",
+            f"    process({rd_dec_addr})",
             "    begin",
             "        rd_addr_valid_n <= '1';  -- Default: invalid",
         ])
@@ -1045,7 +1086,7 @@ class VHDLGenerator:
                 num_regs = self._get_num_regs(reg['signal_type'])
                 if num_regs == 1:
                     offset = reg.get("relative_address_int", reg["address_int"] - module_data.get('base_address', 0))
-                    lines.append(f"        if unsigned(axi_araddr) = unsigned(BASE_ADDR) + {offset} then")
+                    lines.append(f"        if unsigned({rd_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                     lines.append("            rd_addr_valid_n <= '0';  -- Valid read address")
                     lines.append("        end if;")
                 else:
@@ -1053,7 +1094,7 @@ class VHDLGenerator:
                     base_relative = reg.get("relative_address_int", reg["address_int"] - module_data.get('base_address', 0))
                     for i in range(num_regs):
                         offset = base_relative + (i * 4)
-                        lines.append(f"        if unsigned(axi_araddr) = unsigned(BASE_ADDR) + {offset} then")
+                        lines.append(f"        if unsigned({rd_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                         lines.append(f"            rd_addr_valid_n <= '0';  -- Valid read address ({reg['signal_name']} reg{i})")
                         lines.append("        end if;")
         
@@ -1061,7 +1102,7 @@ class VHDLGenerator:
         for packed_reg in module_data.get('packed_registers', []):
             if packed_reg['access_mode'] in ['RO', 'RW']:
                 offset = packed_reg.get("relative_address_int", packed_reg["address_int"] - module_data.get('base_address', 0))
-                lines.append(f"        if unsigned(axi_araddr) = unsigned(BASE_ADDR) + {offset} then")
+                lines.append(f"        if unsigned({rd_dec_addr}) = unsigned(BASE_ADDR) + {offset} then")
                 lines.append(f"            rd_addr_valid_n <= '0';  -- Valid read address ({packed_reg['reg_name']} packed)")
                 lines.append("        end if;")
         
@@ -1234,7 +1275,7 @@ class VHDLGenerator:
             "        end if;",
             "    end process;",
             "    ",
-            "    axi_rdata <= rd_data_reg;",
+            rdata_assign,
             "    ",
         ])
         
@@ -1261,9 +1302,9 @@ class VHDLGenerator:
                     addr_cond = " or ".join(addr_checks)
                     rd_target = f"{reg['signal_name']}_rd_strobe_int" if cdc_enabled else f"{reg['signal_name']}_rd_strobe"
                     if num_regs > 1:
-                        lines.append(f"    {rd_target} <= '1' when (axi_state = RD_DATA and axi_rready = '1' and ({addr_cond})) else '0';")
+                        lines.append(f"    {rd_target} <= '1' when ({rd_strobe_cond} and ({addr_cond})) else '0';")
                     else:
-                        lines.append(f"    {rd_target} <= '1' when (axi_state = RD_DATA and axi_rready = '1' and {addr_cond}) else '0';")
+                        lines.append(f"    {rd_target} <= '1' when ({rd_strobe_cond} and {addr_cond}) else '0';")
 
                 # RO is 'in' port - assign chunks from input to internal registers
                 if num_regs == 1:
@@ -1295,13 +1336,13 @@ class VHDLGenerator:
                     addr_checks = []
                     for i in range(num_regs):
                         chunk_offset = offset + (i * 4)
-                        addr_checks.append(f"unsigned(wr_addr_reg) = unsigned(BASE_ADDR) + {chunk_offset}")
+                        addr_checks.append(f"unsigned({wr_strobe_addr}) = unsigned(BASE_ADDR) + {chunk_offset}")
                     addr_cond = " or ".join(addr_checks)
                     wr_target = f"{reg['signal_name']}_wr_strobe_int" if cdc_enabled else f"{reg['signal_name']}_wr_strobe"
                     if num_regs > 1:
-                        lines.append(f"    {wr_target} <= '1' when (axi_state = WR_DO_WRITE and ({addr_cond})) else '0';")
+                        lines.append(f"    {wr_target} <= '1' when ({wr_strobe_cond} and ({addr_cond})) else '0';")
                     else:
-                        lines.append(f"    {wr_target} <= '1' when (axi_state = WR_DO_WRITE and {addr_cond}) else '0';")
+                        lines.append(f"    {wr_target} <= '1' when ({wr_strobe_cond} and {addr_cond}) else '0';")
 
                 # WO is 'out' port - concatenate chunks to output
                 if num_regs == 1:
@@ -1337,22 +1378,22 @@ class VHDLGenerator:
                     addr_cond_rd = " or ".join(addr_checks_rd)
                     rd_target = f"{reg['signal_name']}_rd_strobe_int" if cdc_enabled else f"{reg['signal_name']}_rd_strobe"
                     if num_regs > 1:
-                        lines.append(f"    {rd_target} <= '1' when (axi_state = RD_DATA and axi_rready = '1' and ({addr_cond_rd})) else '0';")
+                        lines.append(f"    {rd_target} <= '1' when ({rd_strobe_cond} and ({addr_cond_rd})) else '0';")
                     else:
-                        lines.append(f"    {rd_target} <= '1' when (axi_state = RD_DATA and axi_rready = '1' and {addr_cond_rd}) else '0';")
+                        lines.append(f"    {rd_target} <= '1' when ({rd_strobe_cond} and {addr_cond_rd}) else '0';")
 
                 if reg['write_strobe']:
                     # Check all address chunks for wide signals
                     addr_checks_wr = []
                     for i in range(num_regs):
                         chunk_offset = offset + (i * 4)
-                        addr_checks_wr.append(f"unsigned(wr_addr_reg) = unsigned(BASE_ADDR) + {chunk_offset}")
+                        addr_checks_wr.append(f"unsigned({wr_strobe_addr}) = unsigned(BASE_ADDR) + {chunk_offset}")
                     addr_cond_wr = " or ".join(addr_checks_wr)
                     wr_target = f"{reg['signal_name']}_wr_strobe_int" if cdc_enabled else f"{reg['signal_name']}_wr_strobe"
                     if num_regs > 1:
-                        lines.append(f"    {wr_target} <= '1' when (axi_state = WR_DO_WRITE and ({addr_cond_wr})) else '0';")
+                        lines.append(f"    {wr_target} <= '1' when ({wr_strobe_cond} and ({addr_cond_wr})) else '0';")
                     else:
-                        lines.append(f"    {wr_target} <= '1' when (axi_state = WR_DO_WRITE and {addr_cond_wr}) else '0';")
+                        lines.append(f"    {wr_target} <= '1' when ({wr_strobe_cond} and {addr_cond_wr}) else '0';")
                 
                 # RW is 'out' port - concatenate chunks to output
                 if num_regs == 1:
@@ -1383,10 +1424,10 @@ class VHDLGenerator:
             # Strobe logic (Parent level)
             if packed_reg.get('read_strobe'):
                 rd_target = f"{packed_reg['reg_name']}_rd_strobe_int" if cdc_enabled else f"{packed_reg['reg_name']}_rd_strobe"
-                lines.append(f"    {rd_target} <= '1' when (axi_state = RD_DATA and axi_rready = '1' and unsigned(rd_addr_reg) = unsigned(BASE_ADDR) + {offset}) else '0';")
+                lines.append(f"    {rd_target} <= '1' when ({rd_strobe_cond} and unsigned(rd_addr_reg) = unsigned(BASE_ADDR) + {offset}) else '0';")
             if packed_reg.get('write_strobe'):
                 wr_target = f"{packed_reg['reg_name']}_wr_strobe_int" if cdc_enabled else f"{packed_reg['reg_name']}_wr_strobe"
-                lines.append(f"    {wr_target} <= '1' when (axi_state = WR_DO_WRITE and unsigned(wr_addr_reg) = unsigned(BASE_ADDR) + {offset}) else '0';")
+                lines.append(f"    {wr_target} <= '1' when ({wr_strobe_cond} and unsigned({wr_strobe_addr}) = unsigned(BASE_ADDR) + {offset}) else '0';")
             
             lines.append("    ")
         

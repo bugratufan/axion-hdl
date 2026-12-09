@@ -1,5 +1,6 @@
 """
-Axion HDL - Automated AXI4-Lite Register Interface Generator
+Axion HDL - Automated Register Interface Generator for AXI4-Lite, APB, AHB-Lite,
+Avalon-MM, Wishbone and OBI
 
 This package provides automated generation of AXI4-Lite register interfaces
 for VHDL modules, including address management, code generation, and documentation.

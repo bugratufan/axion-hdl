@@ -11,6 +11,7 @@ for seamless integration with the rest of Axion-HDL.
 import os
 import fnmatch
 from typing import Dict, List, Optional, Set
+from axion_hdl import bus_interfaces
 
 try:
     import yaml
@@ -183,6 +184,16 @@ class YAMLInputParser:
             use_axion_types = data.get('use_axion_types', False)
         if isinstance(use_axion_types, str):
             use_axion_types = use_axion_types.lower() == 'true'
+
+        # bus: check config block first, then top-level
+        bus_raw = config.get('bus')
+        if bus_raw is None:
+            bus_raw = data.get('bus')
+        try:
+            bus = bus_interfaces.normalize_bus(bus_raw)
+        except bus_interfaces.BusConfigError as exc:
+            self.errors.append({'file': filepath, 'msg': f"{exc} (module '{module_name}')"})
+            bus = bus_interfaces.DEFAULT_BUS
         
         # Parse registers
         registers = []
@@ -519,6 +530,7 @@ class YAMLInputParser:
             'cdc_stages': cdc_stage,
             'cdc_stage': cdc_stage,
             'use_axion_types': use_axion_types,
+            'bus': bus,
             'registers': registers,
             'packed_registers': packed_regs_data,
             'source_file': filepath,

@@ -1,6 +1,6 @@
 # Axion-HDL
 
-**AXI4-Lite register interfaces from VHDL, SystemVerilog, YAML, TOML, XML, or JSON. One command.**
+**Register interfaces for AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI from VHDL, SystemVerilog, YAML, TOML, XML, or JSON. One command.**
 
 [![PyPI](https://img.shields.io/pypi/v/axion-hdl.svg)](https://pypi.org/project/axion-hdl/)
 [![Tests](https://github.com/bugratufan/axion-hdl/actions/workflows/tests.yml/badge.svg)](https://github.com/bugratufan/axion-hdl/actions/workflows/tests.yml)
@@ -106,6 +106,7 @@ Generates: VHDL + SystemVerilog modules, C header, HTML docs, YAML/TOML/XML/JSON
 
 - **Multi-format input** — VHDL/SystemVerilog annotations, YAML, TOML, XML, JSON
 - **Multi-HDL output** — Generate both VHDL and SystemVerilog register interfaces
+- **Multiple buses** — AXI4-Lite (default), APB3, APB4, AHB-Lite, Avalon-MM, Wishbone B4 (classic / pipelined) or OBI per module (`--bus`)
 - **CDC support** — built-in clock domain crossing synchronizers
 - **XDC constraints** — instance-independent Vivado false-path constraints per module (`--xdc`)
 - **Subregisters** — pack multiple fields into one address

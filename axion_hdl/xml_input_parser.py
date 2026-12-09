@@ -160,6 +160,7 @@ class XMLInputParser:
                 # Pass the raw string so YAMLInputParser can report the error
                 config['cdc_stage'] = cdc_stage_str
             config['use_axion_types'] = config_elem.get('use_axion_types', '').lower() == 'true'
+            config['bus'] = config_elem.get('bus')
         
         # Parse registers
         registers = []

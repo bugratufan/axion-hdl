@@ -556,5 +556,40 @@ class TestPythonGenerator(unittest.TestCase):
         self.assertIsInstance(status.fields['ready'], FieldModel)
 
 
+    def test_register_model_066_sv_source_without_defaults(self):
+        """REG-MODEL-066: --py works for SystemVerilog sources whose registers have no DEFAULT"""
+        from axion_hdl import AxionHDL
+        src_dir = tempfile.mkdtemp(prefix='axion_pygen_sv_')
+        self.addCleanup(shutil.rmtree, src_dir, ignore_errors=True)
+        with open(os.path.join(src_dir, 'spi_master.sv'), 'w') as f:
+            f.write('// @axion_def BASE_ADDR=0x0000 CDC_EN\n'
+                    'module spi_master (input logic clk, input logic rst_n);\n'
+                    'logic [31:0] control; // @axion RW W_STROBE DESC="SPI control register"\n'
+                    'logic [31:0] status;  // @axion RO R_STROBE DESC="SPI status register"\n'
+                    'logic [31:0] cfg;     // @axion RW DEFAULT=0x10\n'
+                    'endmodule\n')
+        axion = AxionHDL(output_dir=self.output_dir)
+        axion.add_source(os.path.join(src_dir, 'spi_master.sv'))
+        axion.analyze()
+        paths = axion.generate_python()
+        self.assertEqual(len(paths), 1)
+        spec = importlib.util.spec_from_file_location('sv_regs', paths[0])
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        space = mod.SPI_MASTER
+        self.assertEqual(space.get_register('control').default_value, 0)
+        self.assertEqual(space.get_register('cfg').default_value, 0x10)
+
+    def test_register_model_067_default_value_forms(self):
+        """REG-MODEL-067: missing, integer and hex-string default values are all accepted"""
+        from axion_hdl.python_generator import PythonGenerator
+        gen = PythonGenerator
+        self.assertEqual(gen._int_or_zero(None), 0)
+        self.assertEqual(gen._int_or_zero(''), 0)
+        self.assertEqual(gen._int_or_zero(7), 7)
+        self.assertEqual(gen._int_or_zero('0x1F'), 0x1F)
+        self.assertEqual(gen._int_or_zero('12'), 12)
+
+
 if __name__ == '__main__':
     unittest.main()
