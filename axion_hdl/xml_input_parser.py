@@ -36,6 +36,7 @@ class XMLInputParser:
     
     # SPIRIT namespace
     SPIRIT_NS = {'spirit': 'http://www.spiritconsortium.org/XMLSchema/SPIRIT/1.5'}
+    AXION_EXT_NS = 'http://axion-hdl.org/extensions'
     
     def __init__(self):
         self.address_manager = AddressManager()
@@ -271,7 +272,26 @@ class XMLInputParser:
         base_addr_str = '0x0000'
         if base_addr_elem is not None and base_addr_elem.text:
             base_addr_str = base_addr_elem.text
-        
+
+        # Axion settings written by XMLGenerator as a vendor extension:
+        # <axion:config cdc_en=".." cdc_stage=".." bus=".."/>
+        config = {}
+        for elem in root.iter():
+            if isinstance(elem.tag, str) and elem.tag in (
+                    '{' + self.AXION_EXT_NS + '}config', 'axion:config'):
+                if elem.get('cdc_en') is not None:
+                    config['cdc_en'] = elem.get('cdc_en', '').lower() == 'true'
+                if elem.get('cdc_stage') is not None:
+                    try:
+                        config['cdc_stage'] = int(elem.get('cdc_stage'))
+                    except ValueError:
+                        config['cdc_stage'] = elem.get('cdc_stage')
+                if elem.get('use_axion_types') is not None:
+                    config['use_axion_types'] = elem.get('use_axion_types', '').lower() == 'true'
+                if elem.get('bus'):
+                    config['bus'] = elem.get('bus')
+                break
+
         # Parse registers
         registers = []
         reg_elems = root.findall('.//spirit:register', ns)
@@ -333,9 +353,21 @@ class XMLInputParser:
             if reg_elem.get('w_strobe', '').lower() == 'true':
                 reg_dict['w_strobe'] = True
             
-            if reg_elem.get('w_strobe', '').lower() == 'true':
-                reg_dict['w_strobe'] = True
-            
+            # Reset value (spirit:reset/spirit:value)
+            reset_value = None
+            reset_elem = reg_elem.find('spirit:reset/spirit:value', ns)
+            if reset_elem is None:
+                reset_elem = reg_elem.find('reset/value')
+            if reset_elem is not None and reset_elem.text and reset_elem.text.strip():
+                try:
+                    reset_value = int(reset_elem.text.strip(), 0)
+                except ValueError:
+                    self.errors.append({
+                        'file': filepath,
+                        'msg': (f"Invalid SPIRIT reset value '{reset_elem.text.strip()}' "
+                                f"for register '{reg_name}'; expected an integer value")
+                    })
+
             # Parse nested fields (spirit:field) - Issue #88 fix
             fields = []
             field_elems = reg_elem.findall('spirit:field', ns)
@@ -420,17 +452,48 @@ class XMLInputParser:
 
                 fields.append(f_dict)
 
+            # A single field named <register>_data that covers the whole
+            # register is how XMLGenerator writes a plain (unpacked)
+            # register: read it back as one, not as a packed field.
+            if len(fields) == 1 and self._is_whole_register_field(fields[0], reg_name, reg_dict.get('width')):
+                if fields[0].get('enum_values'):
+                    reg_dict['enum_values'] = fields[0]['enum_values']
+                fields = []
+
             if fields:
+                if reset_value:
+                    for f_dict in fields:
+                        try:
+                            f_off = int(str(f_dict.get('bit_offset', 0)), 0)
+                            f_w = int(str(f_dict.get('width', 1)), 0)
+                        except ValueError:
+                            continue
+                        f_dict['default'] = (reset_value >> f_off) & ((1 << f_w) - 1)
                 reg_dict['fields'] = fields
-            
+            elif reset_value is not None:
+                reg_dict['default'] = reset_value
+
             registers.append(reg_dict)
-        
+
         return {
             'module': module_name,
             'base_addr': base_addr_str,
-            'config': {},
+            'config': config,
             'registers': registers
         }
+
+    @staticmethod
+    def _is_whole_register_field(field: Dict, reg_name: str, reg_width) -> bool:
+        """True if the field spans the register from bit 0 and is the generator's '<reg>_data' field."""
+        if field.get('name') != f"{reg_name}_data":
+            return False
+        try:
+            offset = int(str(field.get('bit_offset', 0)), 0)
+            width = int(str(field.get('width', 1)), 0)
+            size = int(str(reg_width), 0) if reg_width is not None else width
+        except ValueError:
+            return False
+        return offset == 0 and width == size
     
     def parse_xml_files(self, source_dirs: List[str]) -> List[Dict]:
         """
