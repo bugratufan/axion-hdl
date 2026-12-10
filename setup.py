@@ -8,10 +8,10 @@ with open(os.path.join(this_directory, 'README.md'), encoding='utf-8') as f:
 
 setup(
     name='axion-hdl',
-    version='1.7.2',
+    version='2.0.0',
     author='Bugra Tufan',
     author_email='bugratufan97@gmail.com',
-    description='Automated AXI4-Lite Register Interface Generator for VHDL modules',
+    description='Automated register interface generator for VHDL and SystemVerilog: AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI',
     long_description=long_description,
     long_description_content_type='text/markdown',
     url='https://github.com/bugratufan/axion-hdl',
@@ -73,7 +73,8 @@ setup(
     ],
     keywords=[
         'vhdl', 'axi', 'axi4-lite', 'fpga', 'hdl', 'register', 'generator',
-        'hardware', 'eda', 'rtl', 'code-generation', 'automation'
+        'hardware', 'eda', 'rtl', 'code-generation', 'automation',
+        'systemverilog', 'apb', 'ahb-lite', 'avalon', 'wishbone', 'obi'
     ],
     python_requires='>=3.7',
     entry_points={

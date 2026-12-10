@@ -99,7 +99,13 @@ end entity;
 | `WO` | `signal_name` | `out` | `_wr_strobe : out` |
 | `RW` | `signal_name` | `out` | `_rd_strobe`, `_wr_strobe : out` |
 
+### Other Bus Protocols (APB3 / APB4 / AHB-Lite)
+
+The entity above shows the default AXI4-Lite interface. With any other bus (`apb3`, `apb4`, `ahblite`, `avalonmm`, `wishbone`, `wishbonepipelined`, `obi`, or `--bus` on the command line) the AXI ports are replaced by the ports of the selected bus (`apb_*`, `ahb_*`, `avs_*`, `wb_*`, `obi_*`), the bus clock and reset are named accordingly, and an `ADDR_DECODE_WIDTH` generic is added. Register, strobe and `module_clk` ports are the same for every bus. See [Bus Interfaces](bus-interfaces) for port lists, timing and address decoding.
+
 ### Typed AXI Ports (axion_common_pkg)
+
+Typed record ports are available for the AXI4-Lite bus only.
 
 By default, AXI4-Lite signals are exposed as individual flat ports. When the `use_axion_types` option is enabled, the 19 flat AXI signals are replaced by two typed record ports from [axion-common](https://github.com/bugratufan/axion-common):
 
@@ -456,18 +462,63 @@ registers:
 
 ### XML Output (`<module>_regs.xml`)
 
-IP-XACT compatible format for EDA tool integration:
+SPIRIT 1.5 (IP-XACT) register map for EDA tool integration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<register_map module="spi_master" base_addr="0x0000">
-    <config cdc_en="true" cdc_stage="2"/>
-    <register name="control_reg" addr="0x00" access="RW" width="32" 
-              w_strobe="true" description="SPI control"/>
-    <register name="status_reg" addr="0x04" access="RO" width="32" 
-              r_strobe="true" description="SPI status"/>
-</register_map>
+<spirit:component xmlns:spirit="http://www.spiritconsortium.org/XMLSchema/SPIRIT/1.5">
+    <spirit:vendor>axion</spirit:vendor>
+    <spirit:library>user</spirit:library>
+    <spirit:name>spi_master</spirit:name>
+    <spirit:version>1.0</spirit:version>
+    <spirit:vendorExtensions>
+        <axion:config cdc_en="true" cdc_stage="2" bus="apb4" xmlns:axion="http://axion-hdl.org/extensions"/>
+    </spirit:vendorExtensions>
+    <spirit:memoryMaps>
+        <spirit:memoryMap>
+            <spirit:name>register_map</spirit:name>
+            <spirit:addressBlock>
+                <spirit:name>registers</spirit:name>
+                <spirit:baseAddress>0x0</spirit:baseAddress>
+                <spirit:range>8</spirit:range>
+                <spirit:width>32</spirit:width>
+                <spirit:register w_strobe="true">
+                    <spirit:name>control_reg</spirit:name>
+                    <spirit:description>SPI control</spirit:description>
+                    <spirit:addressOffset>0x00</spirit:addressOffset>
+                    <spirit:size>32</spirit:size>
+                    <spirit:access>read-write</spirit:access>
+                    <spirit:reset>
+                        <spirit:value>0x1</spirit:value>
+                    </spirit:reset>
+                    <spirit:field>
+                        <spirit:name>control_reg_data</spirit:name>
+                        <spirit:bitOffset>0</spirit:bitOffset>
+                        <spirit:bitWidth>32</spirit:bitWidth>
+                    </spirit:field>
+                </spirit:register>
+                <spirit:register r_strobe="true">
+                    <spirit:name>status_reg</spirit:name>
+                    <spirit:description>SPI status</spirit:description>
+                    <spirit:addressOffset>0x04</spirit:addressOffset>
+                    <spirit:size>32</spirit:size>
+                    <spirit:access>read-only</spirit:access>
+                    <spirit:field>
+                        <spirit:name>status_reg_data</spirit:name>
+                        <spirit:bitOffset>0</spirit:bitOffset>
+                        <spirit:bitWidth>32</spirit:bitWidth>
+                    </spirit:field>
+                </spirit:register>
+            </spirit:addressBlock>
+        </spirit:memoryMap>
+    </spirit:memoryMaps>
+</spirit:component>
 ```
+
+- Axion settings that IP-XACT has no element for (bus, CDC) are kept in the `axion:config` vendor extension. Strobes are written as `r_strobe` / `w_strobe` attributes.
+- Non-zero defaults are written as `spirit:reset`. For a packed register the reset value holds every field default.
+- A plain register gets a single `<name>_data` field covering the whole register; packed registers list their fields and enum values.
+- Feeding the file back with `-s <module>_regs.xml` regenerates the same register bank.
 
 ### Python Register Model (`<module>_regs.py`)
 

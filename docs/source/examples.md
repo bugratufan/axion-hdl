@@ -1015,7 +1015,7 @@ axion-hdl -s spi_master.toml -o output --all
 
 ```
 Axion-HDL v1.0.1
-Automated AXI4-Lite Register Interface Generator
+Automated Register Interface Generator for AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI
 Developed by bugratufan
 --------------------------------------------------
 TOML source file added: spi_master.toml

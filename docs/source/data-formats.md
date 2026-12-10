@@ -43,6 +43,7 @@ Use `//` comments for module configuration:
 | Base Address | `base_addr:` | `base_addr =` | `base_addr=""` | `"base_addr":` | Starting address (hex string) | `0x0000` |
 | CDC Enable | `config.cdc_en:` | `[config]`<br/>`cdc_en =` | `<config cdc_en=""/>` | `"config":{"cdc_en":}` | Enable clock domain crossing | `false` |
 | CDC Stages | `config.cdc_stage:` | `[config]`<br/>`cdc_stage =` | `<config cdc_stage=""/>` | `"config":{"cdc_stage":}` | Synchronizer stages (2-5) | `2` |
+| Bus Protocol | `config.bus:` | `[config]`<br/>`bus =` | `<config bus=""/>` | `"config":{"bus":}` | Bus of the generated interface: `axi4lite`, `apb3`, `apb4`, `ahblite`, `avalonmm`, `wishbone`, `wishbonepipelined`, `obi` (see [Bus Interfaces](bus-interfaces)) | `axi4lite` |
 
 ### VHDL Module Attributes Table
 
@@ -51,6 +52,9 @@ Use `//` comments for module configuration:
 | `BASE_ADDR` | `BASE_ADDR=0xNNNN` | Module base address | `0x0000` |
 | `CDC_EN` | `CDC_EN` or `CDC_EN=true` | Enable CDC synchronizers | `false` |
 | `CDC_STAGE` | `CDC_STAGE=N` | Number of sync stages (2-5) | `2` |
+| `BUS` | `BUS=<type>` | Bus of the generated interface: `AXI4LITE`, `APB3`, `APB4`, `AHBLITE`, `AVALONMM`, `WISHBONE`, `WISHBONEPIPELINED`, `OBI` (case-insensitive, see [Bus Interfaces](bus-interfaces)) | `AXI4LITE` |
+
+The same `BUS=<type>` attribute is accepted in SystemVerilog `// @axion_def` comments.
 
 ---
 

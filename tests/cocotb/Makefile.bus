@@ -1,0 +1,80 @@
+# Cocotb Makefile for the non-AXI bus frontends
+# (APB3 / APB4 / AHB-Lite / Avalon-MM / Wishbone / OBI)
+#
+# The same test modules run against every bus and both HDL backends:
+#
+#   make -f Makefile.bus BUS=apb4    HDL=vhdl              (GHDL)
+#   make -f Makefile.bus BUS=ahblite HDL=sv                (Verilator)
+#   make -f Makefile.bus BUS=apb4 DUT=subregister_test MODULE=test_bus_nocdc
+#   make -f Makefile.bus BUS=apb4 ADDR_DECODE_WIDTH=8 TESTCASE=test_bus_addr_decode_width
+#
+# Variables:
+#   BUS                 apb3 | apb4 | ahblite | avalonmm | wishbone |
+#                       wishbonepipelined | obi
+#   HDL                 vhdl | sv
+#   DUT                 source module in tests/vhdl (default sensor_controller)
+#   MODULE              cocotb test module (default test_bus)
+#   ADDR_DECODE_WIDTH   optional override of the ADDR_DECODE_WIDTH generic
+
+BUS ?= apb4
+HDL ?= vhdl
+DUT ?= sensor_controller
+MODULE ?= test_bus
+TOPLEVEL ?= $(DUT)_axion_reg
+
+PROJECT_ROOT := $(shell cd ../.. && pwd)
+VHDL_SRC_DIR := $(PROJECT_ROOT)/tests/vhdl
+GEN_DIR := $(PROJECT_ROOT)/output/bus_$(BUS)
+PYTHON_BIN ?= python3
+
+VARIANT := $(BUS)_$(HDL)_$(DUT)$(if $(ADDR_DECODE_WIDTH),_aw$(ADDR_DECODE_WIDTH),)
+SIM_BUILD := sim_build/bus/$(VARIANT)
+COCOTB_RESULTS_FILE := sim_build/bus/results_$(VARIANT).xml
+
+export AXION_BUS := $(BUS)
+export AXION_HDL := $(HDL)
+export AXION_ADDR_DECODE_WIDTH := $(ADDR_DECODE_WIDTH)
+export PYTHONPATH := $(PROJECT_ROOT):$(PYTHONPATH)
+
+COCOTB_HDL_TIMEUNIT = 1ns
+COCOTB_HDL_TIMEPRECISION = 1ps
+
+ifeq ($(HDL),sv)
+    SIM := verilator
+    TOPLEVEL_LANG := verilog
+    EXTRA_ARGS += --Wno-fatal
+    VERILOG_SOURCES += $(GEN_DIR)/$(DUT)_axion_reg.sv
+    ifneq ($(ADDR_DECODE_WIDTH),)
+        EXTRA_ARGS += -GADDR_DECODE_WIDTH=$(ADDR_DECODE_WIDTH)
+    endif
+else
+    SIM := ghdl
+    TOPLEVEL_LANG := vhdl
+    GHDL_ARGS += --std=08
+    VHDL_SOURCES += $(GEN_DIR)/$(DUT)_axion_reg.vhd
+    ifneq ($(ADDR_DECODE_WIDTH),)
+        SIM_ARGS += -gADDR_DECODE_WIDTH=$(ADDR_DECODE_WIDTH)
+    endif
+endif
+
+ifneq ($(TESTCASE),)
+    export COCOTB_TESTCASE := $(TESTCASE)
+endif
+
+include $(shell cocotb-config --makefiles)/Makefile.sim
+
+.PHONY: generate clean_bus
+
+# Generate the register module for the selected bus (both backends)
+generate:
+	@cd $(PROJECT_ROOT) && $(PYTHON_BIN) -c "\
+from axion_hdl import AxionHDL; \
+axion = AxionHDL(output_dir='$(GEN_DIR)'); \
+axion.add_src('$(VHDL_SRC_DIR)/$(DUT).vhd'); \
+axion.analyze(); \
+axion.set_bus('$(BUS)'); \
+ok = axion.generate_vhdl() and axion.generate_systemverilog(); \
+raise SystemExit(0 if ok else 1)" > /dev/null
+
+clean_bus:
+	rm -rf sim_build/bus

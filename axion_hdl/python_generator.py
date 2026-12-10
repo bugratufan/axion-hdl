@@ -76,6 +76,7 @@ class PythonGenerator:
             'cdc_enabled': bool(module_data.get('cdc_enabled') or module_data.get('cdc_en', False)),
             'cdc_stages': int(module_data.get('cdc_stages') or module_data.get('cdc_stage', 2)),
             'use_axion_types': bool(module_data.get('use_axion_types', False)),
+            'bus': str(module_data.get('bus') or 'axi4lite'),
             'registers': [],
         }
 
@@ -93,7 +94,7 @@ class PythonGenerator:
             'relative_address_int': int(reg.get('relative_address_int', 0)),
             'access_mode': reg.get('access_mode') or reg.get('access', 'RW'),
             'width': int(reg.get('width', 32)),
-            'default_value': int(reg.get('default_value', 0)),
+            'default_value': self._int_or_zero(reg.get('default_value')),
             'read_strobe': bool(reg.get('read_strobe') or reg.get('r_strobe', False)),
             'write_strobe': bool(reg.get('write_strobe') or reg.get('w_strobe', False)),
             'is_packed': bool(reg.get('is_packed', False)),
@@ -115,12 +116,21 @@ class PythonGenerator:
             'bit_high': int(field.get('bit_high', 0)),
             'width': int(field.get('width', 1)),
             'access_mode': field.get('access_mode', 'RW'),
-            'default_value': int(field.get('default_value', 0)),
+            'default_value': self._int_or_zero(field.get('default_value')),
             'read_strobe': bool(field.get('read_strobe', False)),
             'write_strobe': bool(field.get('write_strobe', False)),
             'description': str(field.get('description', '')),
             'enum_values': self._clean_enum(field.get('enum_values')),
         }
+
+    @staticmethod
+    def _int_or_zero(value) -> int:
+        """Default values may be missing (None) or given as text such as '0x10'."""
+        if value is None or value == '':
+            return 0
+        if isinstance(value, str):
+            return int(value, 0)
+        return int(value)
 
     @staticmethod
     def _clean_enum(enum_values) -> dict:

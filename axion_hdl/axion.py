@@ -21,7 +21,9 @@ Example:
 """
 
 import os
+import re
 from typing import List, Dict, Optional, Any
+from . import bus_interfaces
 from .parser import VHDLParser
 from .systemverilog_parser import SystemVerilogParser
 from .xml_input_parser import XMLInputParser
@@ -677,6 +679,8 @@ class AxionHDL:
             toml_count = len(self.analyzed_modules) - toml_modules_start
             print(f"Found {toml_count} modules from TOML files.")
 
+        self._drop_unsafe_module_names()
+
         self.is_analyzed = True
         
         print(f"\nAnalysis complete. Found {len(self.analyzed_modules)} total modules.")
@@ -686,15 +690,42 @@ class AxionHDL:
         
         return True
     
+    # A module name becomes part of every output file name (<name>_axion_reg.vhd,
+    # html/<name>.html, ...), so it must be a plain identifier: a name such as
+    # "../x" or "/tmp/x" would write outside the output directory.
+    _IDENTIFIER = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
+
+    @classmethod
+    def is_valid_module_name(cls, name) -> bool:
+        """True if name can be used as a module name and in output file names."""
+        return isinstance(name, str) and len(name) <= 256 and bool(cls._IDENTIFIER.match(name))
+
+    def _drop_unsafe_module_names(self):
+        """Remove modules whose name is not an identifier and report them as parse errors."""
+        kept = []
+        for module in self.analyzed_modules:
+            name = module.get('name')
+            if self.is_valid_module_name(name):
+                kept.append(module)
+                continue
+            msg = (f"Invalid module name {name!r}: a module name must start with a letter and "
+                   f"contain only letters, digits and underscores")
+            print(f"Error: {msg}")
+            self.parse_errors.append({'file': module.get('file', ''), 'msg': msg})
+        self.analyzed_modules = kept
+
     def _print_analysis_summary(self):
         """
         Print a formatted table summary of all detected registers for each module.
         Also calculates address ranges and checks for overlaps.
         """
         
-        # Check for overlapping address ranges using RuleChecker
+        # Check for overlapping address ranges using RuleChecker. With a hierarchy
+        # loaded the base addresses in the sources are placeholders: the check
+        # runs in apply_hierarchy() on the instance addresses instead.
         checker = RuleChecker()
-        checker.check_address_overlaps(self.analyzed_modules)
+        if self._hierarchy is None:
+            checker.check_address_overlaps(self.analyzed_modules)
         
         if checker.errors:
             print(f"\n{'!'*80}")
@@ -717,6 +748,8 @@ class AxionHDL:
                 cdc_info = "CDC: Disabled"
             print(f"File: {module['file']}")
             print(f"{cdc_info}")
+            if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+                print(f"Bus: {bus_interfaces.bus_display_name(module.get('bus'))}")
             
             # Print address range
             if 'address_range_start' in module:
@@ -891,6 +924,12 @@ class AxionHDL:
         for entry in self._hierarchy:
             by_module[entry['module']].append(entry)
 
+        for entry in self._hierarchy:
+            if entry['instance'] is not None and not self.is_valid_module_name(entry['instance']):
+                raise ValueError(
+                    f"Invalid instance name {entry['instance']!r} in the hierarchy: an instance name must "
+                    f"start with a letter and contain only letters, digits and underscores")
+
         new_modules = []
         for module in self.analyzed_modules:
             mod_name = module['name']
@@ -935,6 +974,19 @@ class AxionHDL:
 
         self.analyzed_modules = new_modules
         print(f"Hierarchy applied: {len(new_modules)} module instance(s) ready for generation.")
+
+        # Overlaps between the instances, at their hierarchy addresses
+        placed = []
+        for m in new_modules:
+            if m.get('_hide_from_docs'):
+                continue
+            base = m.get('base_address', 0)
+            regs = [dict(r, address_int=base + r.get('relative_address_int', 0)) for r in m.get('registers', [])]
+            placed.append(dict(m, name=m.get('_effective_name', m['name']), registers=regs))
+        checker = RuleChecker()
+        checker.check_address_overlaps(placed)
+        for err in checker.errors:
+            print(f"Warning: {err['msg']}")
 
     def generate_address_map_html(self) -> Optional[str]:
         """
@@ -998,11 +1050,47 @@ class AxionHDL:
             print(f"  Generated: {os.path.basename(path)}")
         return output_paths
 
+    def set_bus(self, bus: str) -> None:
+        """
+        Override the bus protocol of every analyzed module.
+
+        Args:
+            bus: 'axi4lite', 'apb3', 'apb4', 'ahblite', 'avalonmm', 'wishbone',
+                 'wishbonepipelined' or 'obi' (case-insensitive,
+                 common spellings such as 'AXI4-Lite' or 'AHB-Lite' accepted)
+
+        Raises:
+            bus_interfaces.BusConfigError: if the bus type is not supported.
+        """
+        normalized = bus_interfaces.normalize_bus(bus)
+        for module in self.analyzed_modules:
+            module['bus'] = normalized
+
+    def _check_bus_config(self) -> bool:
+        """Validate the bus configuration of all modules; print errors."""
+        ok = True
+        for module in self.analyzed_modules:
+            try:
+                bus_interfaces.check_module_bus(module)
+            except bus_interfaces.BusConfigError as exc:
+                print(f"Error: {exc}")
+                ok = False
+        return ok
+
     def _has_parsing_errors(self) -> bool:
         """Helper to check if any analyzed module has parsing errors."""
         error_modules = [m['name'] for m in self.analyzed_modules if m.get('parsing_errors')]
         if error_modules:
             print(f"\nError: Cannot proceed due to parsing errors in modules: {', '.join(error_modules)}")
+            for module in self.analyzed_modules:
+                for error in module.get('parsing_errors') or []:
+                    if isinstance(error, dict):
+                        msg = error.get('msg', str(error))
+                        if error.get('line'):
+                            msg = f"line {error['line']}: {msg}"
+                    else:
+                        msg = str(error)
+                    print(f"  Error: {module['name']}: {msg}")
             print("Please fix the errors reported in --rule-check or the GUI activity log first.")
             return True
         return False
@@ -1016,6 +1104,9 @@ class AxionHDL:
             return False
             
         if self._has_parsing_errors():
+            return False
+
+        if not self._check_bus_config():
             return False
 
         print(f"\n{'='*60}")
@@ -1040,6 +1131,9 @@ class AxionHDL:
         """
         if not self.is_analyzed:
             print("Error: Analysis not performed. Call analyze() first.")
+            return False
+
+        if not self._check_bus_config():
             return False
 
         print(f"\n{'='*60}")

@@ -110,6 +110,19 @@ for module in modules:
         print(f"    - {reg['name']}: {reg['access']} @ {reg['addr']}")
 ```
 
+### Selecting the Bus Protocol
+
+```python
+# After analyze(): generate APB4 interfaces for every module
+# ('axi4lite' is the default; 'apb3', 'apb4', 'ahblite', 'avalonmm', 'wishbone',
+#  'wishbonepipelined' and 'obi' are supported)
+axion.set_bus("apb4")
+```
+
+`set_bus()` raises `ValueError` for an unknown bus type. Individual modules can
+also select their bus in the source (`config.bus` / `@axion_def BUS=`); see
+[Bus Interfaces](bus-interfaces).
+
 ### Generation
 
 ```python

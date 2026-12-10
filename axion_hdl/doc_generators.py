@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from typing import Dict, List
+from axion_hdl import bus_interfaces
 
 # Import from axion_hdl (unified package)
 from axion_hdl.code_formatter import CodeFormatter
@@ -53,6 +54,7 @@ class DocGenerator:
             "",
             f"**Source File:** `{os.path.basename(module['file'])}`  ",
             f"**Base Address:** {base_addr_str}  ",
+            f"**Bus Interface:** {bus_interfaces.bus_display_name(module.get('bus'))}  ",
             f"**CDC:** {'Enabled' if module['cdc_enabled'] else 'Disabled'}",
         ]
         
@@ -2049,10 +2051,14 @@ class XMLGenerator:
         ]
         
         # Add CDC configuration as vendor extension for round-trip
-        if cdc_en:
+        bus = bus_interfaces.normalize_bus(module.get('bus'))
+        if cdc_en or bus != bus_interfaces.DEFAULT_BUS:
+            attrs = f'cdc_en="true" cdc_stage="{cdc_stage}"' if cdc_en else 'cdc_en="false"'
+            if bus != bus_interfaces.DEFAULT_BUS:
+                attrs += f' bus="{bus}"'
             lines.extend([
                 '    <spirit:vendorExtensions>',
-                f'        <axion:config cdc_en="true" cdc_stage="{cdc_stage}" xmlns:axion="http://axion-hdl.org/extensions"/>',
+                f'        <axion:config {attrs} xmlns:axion="http://axion-hdl.org/extensions"/>',
                 '    </spirit:vendorExtensions>',
             ])
         
@@ -2103,6 +2109,13 @@ class XMLGenerator:
                 f'                    <spirit:size>{signal_width}</spirit:size>',
                 f'                    <spirit:access>{self._get_xml_access(reg["access_mode"])}</spirit:access>',
             ])
+            reset_value = self._xml_int(reg.get('default_value'))
+            if reset_value:
+                lines.extend([
+                    '                    <spirit:reset>',
+                    f'                        <spirit:value>0x{reset_value:X}</spirit:value>',
+                    '                    </spirit:reset>',
+                ])
 
             # Emit nested fields if packed (with enum support)
             if reg.get('is_packed') and reg.get('fields'):
@@ -2135,8 +2148,19 @@ class XMLGenerator:
                     f'                        <spirit:name>{reg["signal_name"]}_data</spirit:name>',
                     '                        <spirit:bitOffset>0</spirit:bitOffset>',
                     f'                        <spirit:bitWidth>{signal_width}</spirit:bitWidth>',
-                    '                    </spirit:field>',
                 ])
+                enum_dict = reg.get('enum_values')
+                if enum_dict:
+                    lines.append('                        <spirit:enumeratedValues>')
+                    for val, name in sorted(enum_dict.items()):
+                        lines.extend([
+                            '                            <spirit:enumeratedValue>',
+                            f'                                <spirit:name>{name}</spirit:name>',
+                            f'                                <spirit:value>{val}</spirit:value>',
+                            '                            </spirit:enumeratedValue>',
+                        ])
+                    lines.append('                        </spirit:enumeratedValues>')
+                lines.append('                    </spirit:field>')
             lines.append('                </spirit:register>')
         
         lines.extend([
@@ -2149,6 +2173,18 @@ class XMLGenerator:
         
         return lines
     
+    @staticmethod
+    def _xml_int(value) -> int:
+        """Default value as an int: accepts int, decimal or hex string, None."""
+        if value is None or value == '':
+            return 0
+        if isinstance(value, int):
+            return value
+        try:
+            return int(str(value).strip(), 0)
+        except ValueError:
+            return 0
+
     def _get_xml_access(self, access_mode: str) -> str:
         """Convert access mode to XML format."""
         mapping = {
@@ -2199,6 +2235,9 @@ class YAMLGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
         
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])
@@ -2280,6 +2319,9 @@ class JSONGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
         
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])
@@ -2365,6 +2407,9 @@ class TOMLGenerator:
             },
             'registers': []
         }
+        # Only non-default buses are exported so AXI4-Lite files stay unchanged
+        if bus_interfaces.normalize_bus(module.get('bus')) != bus_interfaces.DEFAULT_BUS:
+            data['config']['bus'] = bus_interfaces.normalize_bus(module.get('bus'))
 
         for reg in module['registers']:
             offset = reg.get('relative_address_int', reg['address_int'])

@@ -13,7 +13,7 @@ Covers requirements:
 - SUB-007, SUB-008
 - CDC-001 to CDC-019
 - XDC-001 to XDC-023
-- ADDR-001 to ADDR-008
+- ADDR-001 to ADDR-009
 - ERR-001 to ERR-006
 - CLI-001 to CLI-010
 - STRESS-001 to STRESS-006
@@ -1147,10 +1147,24 @@ def generate_markdown_report(results: List[TestResult]):
         "xdc": ("📐 XDC Constraint Tests (XDC-xxx)", {
             "requirements": "XDC Requirements",
             "setup": "Setup"
+        }),
+        "bus": ("🚌 Bus Interface Tests (BUS/APB/AHB/AVALON/WB/OBI-xxx)", {
+            "generation": "Bus Selection & Generation",
+            "setup": "Setup"
+        }),
+        "cocotb_bus": ("🧪 Cocotb Bus Frontend Tests (APB / AHB-Lite / Avalon-MM / Wishbone / OBI)", {
+            "apb3": "APB3 (VHDL + SystemVerilog)",
+            "apb4": "APB4 (VHDL + SystemVerilog)",
+            "ahblite": "AHB-Lite (VHDL + SystemVerilog)",
+            "avalonmm": "Avalon-MM (VHDL + SystemVerilog)",
+            "wishbone": "Wishbone B4 Classic (VHDL + SystemVerilog)",
+            "wishbonepipelined": "Wishbone B4 Pipelined (VHDL + SystemVerilog)",
+            "obi": "OBI (VHDL + SystemVerilog)",
+            "setup": "Setup"
         })
     }
 
-    for cat in ["python", "c", "vhdl", "cocotb", "cocotb_sv", "parser", "gen", "err", "cli", "cdc", "addr", "stress", "sub", "def", "val", "yaml_input", "toml_input", "xml_input", "json_input", "equiv", "xdc"]:
+    for cat in ["python", "c", "vhdl", "cocotb", "cocotb_sv", "parser", "gen", "err", "cli", "cdc", "addr", "stress", "sub", "def", "val", "yaml_input", "toml_input", "xml_input", "json_input", "equiv", "xdc", "bus", "cocotb_bus"]:
         if cat not in categories:
             continue
 
@@ -1236,7 +1250,9 @@ def print_results(results: List[TestResult]):
         "systemverilog": "⚡ SYSTEMVERILOG",
         "hier": "🗂️  HIER",
         "reg_model": "🐍 REG-MODEL",
-        "xdc": "📐 XDC"
+        "xdc": "📐 XDC",
+        "bus": "🚌 BUS",
+        "cocotb_bus": "🧪 COCOTB-BUS"
     }
 
     total_passed = 0
@@ -1249,7 +1265,7 @@ def print_results(results: List[TestResult]):
     print(f"{CYAN}{BOLD}  AXION-HDL TEST RESULTS{RESET}")
     print(f"{CYAN}{BOLD}{'═' * 80}{RESET}")
 
-    for cat in ["python", "c", "vhdl", "cocotb", "cocotb_sv", "parser", "gen", "err", "cli", "cdc", "addr", "stress", "sub", "def", "val", "yaml_input", "toml_input", "xml_input", "json_input", "equiv", "enum", "axion_types", "systemverilog", "hier", "reg_model", "xdc"]:
+    for cat in ["python", "c", "vhdl", "cocotb", "cocotb_sv", "parser", "gen", "err", "cli", "cdc", "addr", "stress", "sub", "def", "val", "yaml_input", "toml_input", "xml_input", "json_input", "equiv", "enum", "axion_types", "systemverilog", "hier", "reg_model", "xdc", "bus", "cocotb_bus"]:
         if cat not in categories:
             continue
         
@@ -2471,6 +2487,199 @@ def run_axion_types_tests() -> List[TestResult]:
     return results
 
 
+def run_bus_interface_tests() -> List[TestResult]:
+    """Run bus selection / bus frontend generation tests (BUS, APB, AHB requirements)"""
+    results = []
+
+    try:
+        from tests.python.test_bus_interfaces import (
+            TestBusConfigParsing,
+            TestBusOverride,
+            TestBusPorts,
+            TestBusGeneration,
+            TestBusOutputs,
+            TestBusCompile,
+        )
+        import io
+        import sys
+
+        test_classes = [
+            TestBusConfigParsing,
+            TestBusOverride,
+            TestBusPorts,
+            TestBusGeneration,
+            TestBusOutputs,
+            TestBusCompile,
+        ]
+
+        loader = unittest.TestLoader()
+        for cls in test_classes:
+            suite = loader.loadTestsFromTestCase(cls)
+            for test in suite:
+                test_name = str(test).split()[0]
+                desc = test.shortDescription() or test_name
+                req_match = re.match(r'((?:BUS|APB|AHB|AVALON|WB|OBI)-\d+)', desc)
+                req_id = req_match.group(1) if req_match else "BUS-001"
+
+                start = time.time()
+                old_stdout, old_stderr = sys.stdout, sys.stderr
+                sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+                try:
+                    # run() (not debug()) so subTest failures and skips are reported
+                    outcome = unittest.TestResult()
+                    test.run(outcome)
+                finally:
+                    sys.stdout, sys.stderr = old_stdout, old_stderr
+
+                if outcome.failures or outcome.errors:
+                    status = "failed"
+                    message = (outcome.failures + outcome.errors)[0][1].strip().split('\n')[-1]
+                elif outcome.skipped:
+                    status = "skipped"
+                    message = outcome.skipped[0][1]
+                else:
+                    status = "passed"
+                    message = ""
+                results.append(TestResult(
+                    f"bus.{test_name}",
+                    desc if req_match else f"{req_id}: {desc}",
+                    status,
+                    time.time() - start,
+                    message,
+                    category="bus",
+                    subcategory="generation"
+                ))
+    except ImportError as e:
+        results.append(TestResult("bus.import", "BUS-001: Import bus interface tests", "failed", 0,
+                                  str(e), category="bus", subcategory="setup"))
+
+    return results
+
+
+def _cocotb_test_docstrings(module_path: Path) -> Dict[str, str]:
+    """Map test function name -> first docstring line for a cocotb test module."""
+    import ast
+    docs = {}
+    try:
+        tree = ast.parse(module_path.read_text())
+    except (OSError, SyntaxError):
+        return docs
+    for node in tree.body:
+        if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("test_"):
+            doc = ast.get_docstring(node) or node.name
+            docs[node.name] = doc.strip().split('\n')[0]
+    return docs
+
+
+def run_bus_cocotb_tests() -> List[TestResult]:
+    """
+    Run the bus frontend simulation tests (tests/cocotb/test_bus*.py) for every
+    non-AXI bus on both HDL backends: {apb3, apb4, ahblite, avalonmm,
+    wishbone, wishbonepipelined, obi} x {VHDL/GHDL,
+    SystemVerilog/Verilator}.
+
+    Unlike the older cocotb runners the test list is not hard-coded: every
+    test reported by the simulator becomes a result, and a simulation that
+    produces no results at all is reported as FAILED (never silently
+    skipped) unless the simulator itself is unavailable.
+    """
+    results = []
+    category = "cocotb_bus"
+    cocotb_dir = PROJECT_ROOT / "tests" / "cocotb"
+
+    try:
+        import cocotb  # noqa: F401
+    except ImportError:
+        results.append(TestResult("cocotb_bus.setup.import", "Cocotb Available (bus tests)", "skipped", 0,
+                                  "cocotb not found", category=category, subcategory="setup"))
+        return results
+
+    venv_env = os.environ.copy()
+    venv_bin = PROJECT_ROOT / "venv" / "bin"
+    if venv_bin.exists():
+        venv_env["PATH"] = str(venv_bin) + ":" + venv_env.get("PATH", "")
+        venv_env["VIRTUAL_ENV"] = str(PROJECT_ROOT / "venv")
+    python_bin = sys.executable
+
+    simulators = {"vhdl": "ghdl", "sv": "verilator"}
+    sim_available = {hdl: run_command(["which", tool])[0] for hdl, tool in simulators.items()}
+
+    # (DUT, cocotb module, ADDR_DECODE_WIDTH override, testcase filter)
+    runs = [
+        ("sensor_controller", "test_bus", None, None),
+        ("subregister_test", "test_bus_nocdc", None, None),
+        ("sensor_controller", "test_bus", "8", "test_bus_addr_decode_width"),
+    ]
+    docs = {}
+    for mod in ("test_bus", "test_bus_nocdc"):
+        docs[mod] = _cocotb_test_docstrings(cocotb_dir / f"{mod}.py")
+
+    test_pattern = re.compile(r'\*\*\s+(test_\w+)\.(test_\w+)\s+(PASS|FAIL|SKIP)')
+
+    for bus in ("apb3", "apb4", "ahblite", "avalonmm", "wishbone", "wishbonepipelined", "obi"):
+        generated = True
+        for dut in sorted({r[0] for r in runs}):
+            ok, _, out = run_command(
+                ["make", "-f", "Makefile.bus", "generate", f"BUS={bus}", f"DUT={dut}",
+                 f"PYTHON_BIN={python_bin}"],
+                cwd=str(cocotb_dir), timeout=120, env=venv_env)
+            if not ok:
+                generated = False
+                results.append(TestResult(
+                    f"cocotb_bus.{bus}.generate.{dut}", f"BUS-024: Generate {dut} for {bus}",
+                    "failed", 0, out[-300:], category=category, subcategory=bus))
+        if not generated:
+            continue
+
+        for hdl in ("vhdl", "sv"):
+            for dut, module, decode_width, testcase in runs:
+                variant = f"{bus}.{hdl}.{module}" + (f".aw{decode_width}" if decode_width else "")
+                label = f"[{bus}/{hdl}" + (f"/ADDR_DECODE_WIDTH={decode_width}" if decode_width else "") + "]"
+                if not sim_available[hdl]:
+                    results.append(TestResult(
+                        f"cocotb_bus.{variant}", f"{label} {module}", "skipped", 0,
+                        f"{simulators[hdl]} not found", category=category, subcategory=bus))
+                    continue
+
+                cmd = ["make", "-f", "Makefile.bus", f"BUS={bus}", f"HDL={hdl}", f"DUT={dut}",
+                       f"MODULE={module}"]
+                if decode_width:
+                    cmd.append(f"ADDR_DECODE_WIDTH={decode_width}")
+                if testcase:
+                    cmd.append(f"TESTCASE={testcase}")
+                start = time.time()
+                _, _, output = run_command(cmd, cwd=str(cocotb_dir), timeout=600, env=venv_env)
+                duration = time.time() - start
+
+                found = [(m.group(2), m.group(3)) for m in test_pattern.finditer(output)
+                         if m.group(1) == module]
+                executed = [(name, st) for name, st in found if st != "SKIP"]
+                if not executed:
+                    too_old = re.search(r'cocotb requires Verilator[^\n]*', output)
+                    if too_old:
+                        results.append(TestResult(
+                            f"cocotb_bus.{variant}", f"{label} {module}", "skipped", duration,
+                            too_old.group(0).strip(), category=category, subcategory=bus))
+                    else:
+                        tail = output.strip().split('\n')[-3:]
+                        results.append(TestResult(
+                            f"cocotb_bus.{variant}", f"{label} {module}", "failed", duration,
+                            "Simulation produced no test results: " + " | ".join(tail),
+                            category=category, subcategory=bus))
+                    continue
+
+                per_test = duration / len(executed)
+                for name, status in executed:
+                    desc = docs.get(module, {}).get(name, name)
+                    results.append(TestResult(
+                        f"cocotb_bus.{variant}.{name}", f"{label} {desc}",
+                        "passed" if status == "PASS" else "failed", per_test,
+                        "" if status == "PASS" else "Assertion failed (see simulation log)",
+                        category=category, subcategory=bus))
+
+    return results
+
+
 def run_cocotb_tests() -> List[TestResult]:
     """Run Cocotb VHDL simulation tests"""
     results = []
@@ -3561,10 +3770,10 @@ def run_doc_output_correctness_tests() -> List[TestResult]:
 
 def main():
     print(f"\n{BOLD}Running Axion-HDL Comprehensive Test Suite...{RESET}\n")
-    print(f"Testing requirements: AXION, AXI-LITE, PARSER, GEN, ERR, CLI, ADDR, CDC, STRESS, SUB, DEF, VAL, YAML-INPUT, TOML-INPUT, XML-INPUT, JSON-INPUT, EQUIV, GEN-019..036, ENUM-001..042, AXION-TYPES-001..021, HIER-001..025, SV-PARSER, SV-GEN, SV-ADV, REG-MODEL-001..065 + Cocotb\n")
+    print(f"Testing requirements: AXION, AXI-LITE, PARSER, GEN, ERR, CLI, ADDR, CDC, STRESS, SUB, DEF, VAL, YAML-INPUT, TOML-INPUT, XML-INPUT, JSON-INPUT, EQUIV, GEN-019..036, ENUM-001..042, AXION-TYPES-001..021, HIER-001..025, SV-PARSER, SV-GEN, SV-ADV, REG-MODEL-001..065, BUS, APB, AHB, AVALON, WB, OBI + Cocotb\n")
 
     all_results = []
-    total_steps = 31
+    total_steps = 33
 
     # Run Python unit tests (core functionality)
     print(f"  [1/{total_steps}] Running Python unit tests...", flush=True)
@@ -3689,6 +3898,14 @@ def main():
     # Run XDC tests (XDC requirements)
     print(f"  [31/{total_steps}] Running XDC constraint generation tests...", flush=True)
     all_results.extend(run_xdc_tests())
+
+    # Run bus interface tests (BUS / APB / AHB requirements, generation level)
+    print(f"  [32/{total_steps}] Running bus interface generation tests...", flush=True)
+    all_results.extend(run_bus_interface_tests())
+
+    # Run bus frontend simulation tests (APB3 / APB4 / AHB-Lite x VHDL / SV)
+    print(f"  [33/{total_steps}] Running Cocotb bus frontend tests (all non-AXI buses)...", flush=True)
+    all_results.extend(run_bus_cocotb_tests())
 
     # Save and generate reports
     save_results(all_results)

@@ -108,13 +108,13 @@ def main():
 
     # Print banner
     print(f"Axion-HDL v{__version__}")
-    print("Automated AXI4-Lite Register Interface Generator")
+    print("Automated Register Interface Generator for AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI")
     print("Developed by bugratufan")
     print("-" * 50)
 
     parser = argparse.ArgumentParser(
         prog='axion-hdl',
-        description='Axion-HDL: Automated AXI4-Lite Register Interface Generator for VHDL',
+        description='Axion-HDL: Automated register interface generator for VHDL and SystemVerilog (AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone, OBI)',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -272,6 +272,16 @@ For more information, visit: https://axion-hdl.readthedocs.io
     )
 
     gen_group.add_argument(
+        '--bus',
+        dest='bus',
+        metavar='TYPE',
+        default=None,
+        help='Bus protocol of the generated register interfaces: axi4lite (default), '
+             'apb3, apb4, ahblite, avalonmm, wishbone, wishbonepipelined or obi. Overrides the per-module bus setting '
+             '(config "bus" key / @axion_def BUS=...).'
+    )
+
+    gen_group.add_argument(
         '--gui',
         action='store_true',
         help='Launch interactive GUI editor for visualizing and modifying registers'
@@ -406,6 +416,25 @@ For more information, visit: https://axion-hdl.readthedocs.io
     if args.excludes:
         axion.exclude(*args.excludes)
     
+    # Load the hierarchy before the analysis: the base addresses written in the
+    # sources are only placeholders then, so the analysis must not report
+    # overlaps between them (the overlap check runs on the instance addresses).
+    if args.hier_file:
+        if not os.path.exists(args.hier_file):
+            print(f"Error: Hierarchy file not found: {args.hier_file}", file=sys.stderr)
+            sys.exit(1)
+        try:
+            axion.load_hierarchy(args.hier_file)
+        except ImportError as e:
+            print(
+                f"Error: Failed to load hierarchy file due to a missing dependency: {e}",
+                file=sys.stderr
+            )
+            sys.exit(1)
+        except (ValueError, FileNotFoundError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
     # Analyze files
     # For GUI mode, tolerate analysis errors - GUI will display them gracefully
     analysis_error = None
@@ -424,6 +453,14 @@ For more information, visit: https://axion-hdl.readthedocs.io
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
     
+    # Apply global --bus override to all modules
+    if getattr(args, 'bus', None):
+        try:
+            axion.set_bus(args.bus)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
     # Apply global --use-axion-types override to all modules
     if getattr(args, 'use_axion_types', False):
         for module in axion.analyzed_modules:
@@ -431,19 +468,9 @@ For more information, visit: https://axion-hdl.readthedocs.io
 
     # Apply hierarchy if provided (must happen after analyze, before generation)
     if args.hier_file:
-        if not os.path.exists(args.hier_file):
-            print(f"Error: Hierarchy file not found: {args.hier_file}", file=sys.stderr)
-            sys.exit(1)
         try:
-            axion.load_hierarchy(args.hier_file)
             axion.apply_hierarchy()
-        except ImportError as e:
-            print(
-                f"Error: Failed to load hierarchy file due to a missing dependency: {e}",
-                file=sys.stderr
-            )
-            sys.exit(1)
-        except (ValueError, FileNotFoundError) as e:
+        except (ValueError, RuntimeError) as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
 
@@ -451,7 +478,8 @@ For more information, visit: https://axion-hdl.readthedocs.io
     if not axion.analyzed_modules and not args.gui:
         print("Warning: No modules found. Check source files for errors.",
               file=sys.stderr)
-        sys.exit(0)
+        # sources that could not be used (for example an invalid module name) are an error
+        sys.exit(1 if getattr(axion, 'parse_errors', None) else 0)
     
     # Launch GUI if requested
     if args.gui:

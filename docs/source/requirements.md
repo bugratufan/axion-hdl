@@ -36,6 +36,12 @@ The [Core Requirements](requirements-core) document covers the fundamental tool 
 | **Default Values** | `DEF` | Support for reset values |
 | **Format Equivalence** | `EQUIV` | Cross-format parsing equivalence |
 | **Validation** | `VAL` | Input validation and diagnostics |
+| **Bus Selection** | `BUS` | Bus protocol selection and bus-independent register behaviour |
+| **APB** | `APB` | APB3/APB4 protocol rules of the generated interface |
+| **AHB-Lite** | `AHB` | AHB-Lite protocol rules of the generated interface |
+| **Avalon-MM** | `AVALON` | Avalon-MM protocol rules of the generated interface |
+| **Wishbone** | `WB` | Wishbone B4 classic / pipelined protocol rules of the generated interface |
+| **OBI** | `OBI` | OBI 1.x protocol rules of the generated interface |
 | **Enumerated Values** | `ENUM` | Named bit-field states (`enum_values`); requirement range ENUM-001 to ENUM-042 |
 
 ---

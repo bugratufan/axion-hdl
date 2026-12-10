@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "axion-hdl"
-version = "1.7.2"
-description = "Automated AXI4-Lite Register Interface Generator for VHDL modules"
+version = "2.0.0"
+description = "Automated register interface generator for VHDL and SystemVerilog: AXI4-Lite, APB, AHB-Lite, Avalon-MM, Wishbone and OBI"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
@@ -16,7 +16,8 @@ maintainers = [
 ]
 keywords = [
     "vhdl", "axi", "axi4-lite", "fpga", "hdl", "register", "generator",
-    "hardware", "eda", "rtl", "code-generation", "automation"
+    "hardware", "eda", "rtl", "code-generation", "automation",
+    "systemverilog", "apb", "ahb-lite", "avalon", "wishbone", "obi"
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",

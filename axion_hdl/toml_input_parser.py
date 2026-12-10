@@ -179,6 +179,7 @@ class TOMLInputParser:
                     'cdc_en': config.get('cdc_en', False),
                     'cdc_stage': config.get('cdc_stage', 2),
                     'use_axion_types': config.get('use_axion_types', False),
+                    'bus': config.get('bus'),
                 }
 
             # Extract registers (required)
