@@ -2109,6 +2109,13 @@ class XMLGenerator:
                 f'                    <spirit:size>{signal_width}</spirit:size>',
                 f'                    <spirit:access>{self._get_xml_access(reg["access_mode"])}</spirit:access>',
             ])
+            reset_value = self._xml_int(reg.get('default_value'))
+            if reset_value:
+                lines.extend([
+                    '                    <spirit:reset>',
+                    f'                        <spirit:value>0x{reset_value:X}</spirit:value>',
+                    '                    </spirit:reset>',
+                ])
 
             # Emit nested fields if packed (with enum support)
             if reg.get('is_packed') and reg.get('fields'):
@@ -2141,8 +2148,19 @@ class XMLGenerator:
                     f'                        <spirit:name>{reg["signal_name"]}_data</spirit:name>',
                     '                        <spirit:bitOffset>0</spirit:bitOffset>',
                     f'                        <spirit:bitWidth>{signal_width}</spirit:bitWidth>',
-                    '                    </spirit:field>',
                 ])
+                enum_dict = reg.get('enum_values')
+                if enum_dict:
+                    lines.append('                        <spirit:enumeratedValues>')
+                    for val, name in sorted(enum_dict.items()):
+                        lines.extend([
+                            '                            <spirit:enumeratedValue>',
+                            f'                                <spirit:name>{name}</spirit:name>',
+                            f'                                <spirit:value>{val}</spirit:value>',
+                            '                            </spirit:enumeratedValue>',
+                        ])
+                    lines.append('                        </spirit:enumeratedValues>')
+                lines.append('                    </spirit:field>')
             lines.append('                </spirit:register>')
         
         lines.extend([
@@ -2155,6 +2173,18 @@ class XMLGenerator:
         
         return lines
     
+    @staticmethod
+    def _xml_int(value) -> int:
+        """Default value as an int: accepts int, decimal or hex string, None."""
+        if value is None or value == '':
+            return 0
+        if isinstance(value, int):
+            return value
+        try:
+            return int(str(value).strip(), 0)
+        except ValueError:
+            return 0
+
     def _get_xml_access(self, access_mode: str) -> str:
         """Convert access mode to XML format."""
         mapping = {
