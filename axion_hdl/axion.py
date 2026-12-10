@@ -1082,6 +1082,15 @@ class AxionHDL:
         error_modules = [m['name'] for m in self.analyzed_modules if m.get('parsing_errors')]
         if error_modules:
             print(f"\nError: Cannot proceed due to parsing errors in modules: {', '.join(error_modules)}")
+            for module in self.analyzed_modules:
+                for error in module.get('parsing_errors') or []:
+                    if isinstance(error, dict):
+                        msg = error.get('msg', str(error))
+                        if error.get('line'):
+                            msg = f"line {error['line']}: {msg}"
+                    else:
+                        msg = str(error)
+                    print(f"  Error: {module['name']}: {msg}")
             print("Please fix the errors reported in --rule-check or the GUI activity log first.")
             return True
         return False

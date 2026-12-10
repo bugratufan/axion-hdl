@@ -155,6 +155,7 @@ APB and AHB sections at the end of this document.
 | ERR-005 | No Entity Declaration Handling | Handles files missing entity declarations. | Python Unit Test (`err.test_err_005`) |
 | ERR-006 | Duplicate Signal Detection | Detects and reports duplicate signal names within a module. | Python Unit Test (`err.test_err_006`) |
 | ERR-007 | Address Overlap Detection | Warns when multiple modules have overlapping address ranges. | Python Unit Test (`err.test_err_007`) |
+| ERR-013 | Parsing Error Reason Printed | When generation is blocked by a parsing error, each error message is printed on an `Error:` line with its module name, so it also appears in the CLI diagnostic summary. | Python Unit Test (`err.test_err_013`) |
 
 ## 6. Command Line Interface (CLI)
 

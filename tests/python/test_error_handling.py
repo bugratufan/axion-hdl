@@ -325,6 +325,37 @@ class TestErrorHandlingRequirements(unittest.TestCase):
             "File with entity/architecture but no @axion annotations should return None"
         )
 
+    # =========================================================================
+    # ERR-013: Blocked generation prints the parsing error itself
+    # =========================================================================
+    def test_err_013_parsing_error_reason_printed(self):
+        """ERR-013: When generation is blocked by a parsing error, the error message is printed"""
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from axion_hdl.axion import AxionHDL
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "bad_bus.yaml")
+            with open(src, 'w') as f:
+                f.write("module: bad_bus\nconfig:\n  bus: tilelink\n"
+                        "registers:\n  - {name: r0, addr: \"0x00\", access: RW}\n")
+            axion = AxionHDL(output_dir=os.path.join(tmp, "out"))
+            axion.add_source(src)
+            axion.analyze()
+
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ok = axion.generate_vhdl()
+            text = out.getvalue()
+
+            self.assertFalse(ok)
+            self.assertIn("Cannot proceed due to parsing errors", text)
+            # The reason must be shown on an Error: line so the CLI summary lists it
+            reason_lines = [l for l in text.splitlines() if "Error:" in l and "tilelink" in l]
+            self.assertTrue(reason_lines, text)
+            self.assertIn("bad_bus", reason_lines[0])
+
 
 # Backwards compatibility
 def test_address_conflict_error_message():
