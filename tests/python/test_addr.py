@@ -2,7 +2,7 @@
 """
 test_addr.py - Address Management Requirements Tests
 
-Tests for ADDR-001 through ADDR-008 requirements
+Tests for ADDR-001 through ADDR-009 requirements
 Verifies automatic and manual address assignment.
 """
 
@@ -290,6 +290,44 @@ end architecture;
         
         # Base address should be stored
         self.assertEqual(result['base_addr'], 0x1000)
+
+    # =========================================================================
+    # ADDR-009: Base Address Offset - SystemVerilog Annotations
+    # =========================================================================
+    def test_addr_009_sv_base_address_offset(self):
+        """ADDR-009: SV ADDR is an offset from BASE_ADDR, an absolute ADDR is converted"""
+        from axion_hdl.systemverilog_parser import SystemVerilogParser
+        sv = '''// @axion_def BASE_ADDR=0x2000
+module base_sv (input logic clk);
+    logic [31:0] reg_a; // @axion RW ADDR=0x00
+    logic [31:0] reg_b; // @axion RW ADDR=0x2008
+    logic [31:0] reg_c; // @axion RO
+endmodule
+'''
+        filepath = os.path.join(self.temp_dir, "base_sv.sv")
+        with open(filepath, 'w') as f:
+            f.write(sv)
+        result = SystemVerilogParser().parse_file(filepath)
+
+        regs = {r['signal_name']: r for r in result['registers']}
+        self.assertEqual(result['base_address'], 0x2000)
+        self.assertEqual(regs['reg_a']['relative_address_int'], 0x00)
+        self.assertEqual(regs['reg_a']['address_int'], 0x2000)
+        self.assertEqual(regs['reg_b']['relative_address_int'], 0x08)
+        self.assertEqual(regs['reg_b']['address_int'], 0x2008)
+        self.assertEqual(regs['reg_c']['relative_address_int'], 0x0C)
+        self.assertEqual(regs['reg_c']['address_int'], 0x200C)
+        self.assertFalse(result.get('errors'))
+
+        # The generated register bank must not contain negative offsets
+        out_dir = os.path.join(self.temp_dir, "base_sv_out")
+        axion = AxionHDL(output_dir=out_dir)
+        axion.add_source(filepath)
+        axion.analyze()
+        axion.generate_vhdl()
+        with open(os.path.join(out_dir, "base_sv_axion_reg.vhd")) as f:
+            vhdl_text = f.read()
+        self.assertNotIn("+ -", vhdl_text)
 
 
 def run_addr_tests():

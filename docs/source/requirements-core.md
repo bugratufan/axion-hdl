@@ -220,6 +220,7 @@ APB and AHB sections at the end of this document.
 | ADDR-006 | Wide Signal Address Reservation | Signals >32 bits reserve multiple 4-byte slots. | Python Unit Test (`addr.test_addr_006`) |
 | ADDR-007 | Gap Preservation | Gaps created by manual addressing are preserved. | Python Unit Test (`addr.test_addr_007`) |
 | ADDR-008 | Base Address Offset Addition | Manual addresses are relative to module base. | Python Unit Test (`addr.test_addr_008`) |
+| ADDR-009 | Base Address Offset - SystemVerilog | In SystemVerilog annotations `ADDR=` is an offset from `BASE_ADDR`; an address at or above a non-zero base is taken as absolute and converted to an offset, as in VHDL. The generated register bank never contains a negative offset. | Python Unit Test (`addr.test_addr_009`) |
 
 ## 9. Stress Testing (STRESS)
 

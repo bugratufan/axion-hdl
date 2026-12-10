@@ -223,7 +223,9 @@ class SystemVerilogParser:
             List of register dictionaries
         """
         registers = []
-        address_manager = AddressManager(start_addr=module_config['base_address'])
+        base_address = module_config['base_address']
+        # Addresses are allocated relative to the module base, like the VHDL parser
+        address_manager = AddressManager(start_addr=0)
         bit_field_manager = BitFieldManager()
 
         # Find all annotated signals
@@ -271,6 +273,12 @@ class SystemVerilogParser:
                 # Manual address (already converted to int by AnnotationParser)
                 try:
                     manual_addr = attrs['address']
+                    if isinstance(manual_addr, str):
+                        manual_addr = int(manual_addr, 0)
+                    # ADDR is an offset from BASE_ADDR; an address at or above a
+                    # non-zero base is taken as absolute and converted to an offset
+                    if base_address > 0 and manual_addr >= base_address:
+                        manual_addr -= base_address
 
                     try:
                         address_int = address_manager.allocate_address(manual_addr, signal_width, signal_name)
@@ -325,6 +333,9 @@ class SystemVerilogParser:
                         self.errors.append(str(e))
                         continue
 
+            relative_address = address_int
+            address_int = base_address + relative_address
+
             # Build register dictionary
             register = {
                 'signal_name': signal_name,
@@ -337,7 +348,7 @@ class SystemVerilogParser:
                 'default_value': attrs.get('default_value', 0),
                 'address': f"0x{address_int:08X}",
                 'address_int': address_int,
-                'relative_address_int': address_int - module_config['base_address'],
+                'relative_address_int': relative_address,
                 'is_packed': is_packed,
                 'bit_range': bit_range,
                 'parent_register': parent_register,
